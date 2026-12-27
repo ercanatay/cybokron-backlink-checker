@@ -323,8 +323,11 @@ $filterTags = static function (string $json) use ($t): array {
           <caption class="sr"><?= $e($t('project.members')) ?></caption>
           <thead>
             <tr>
-              <th scope="col" style="width:70%"><?= $e($t('auth.email')) ?></th>
-              <th scope="col" style="width:30%"><?= $e($t('project.role')) ?></th>
+              <th scope="col" style="width:<?= $canManageMembers ? 50 : 70 ?>%"><?= $e($t('auth.email')) ?></th>
+              <th scope="col" style="width:<?= $canManageMembers ? 24 : 30 ?>%"><?= $e($t('project.role')) ?></th>
+              <?php if ($canManageMembers): ?>
+                <th scope="col" style="width:26%"><?= $e($t('common.actions')) ?></th>
+              <?php endif; ?>
             </tr>
           </thead>
           <tbody>
@@ -332,6 +335,15 @@ $filterTags = static function (string $json) use ($t): array {
               <tr>
                 <td class="full" data-label="<?= $e($t('auth.email')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($member['email']) ?></span></td>
                 <td data-label="<?= $e($t('project.role')) ?>"><span class="tag role"><?= $e($t('role.' . $member['role'])) ?></span></td>
+                <?php if ($canManageMembers): ?>
+                  <td data-label="<?= $e($t('common.actions')) ?>">
+                    <form method="post" action="<?= $path ?>/members/remove">
+                      <?= $csrf ?>
+                      <input type="hidden" name="email" value="<?= $e($member['email']) ?>">
+                      <button type="submit" class="btn quiet" aria-label="<?= $e($t('common.delete') . ': ' . $member['email']) ?>"><?= $e($t('common.delete')) ?></button>
+                    </form>
+                  </td>
+                <?php endif; ?>
               </tr>
             <?php endforeach; ?>
           </tbody>

@@ -34,6 +34,9 @@ return static function (TestRunner $t): void {
 
         try {
             $app = new App(dirname(__DIR__, 2));
+            if (isset($session['user'])) {
+                $app->db()->execute('UPDATE users SET locale = ? WHERE id = ?', [$session['user']['locale'], $session['user']['id']]);
+            }
             if ($post !== []) {
                 $post['_csrf'] = (new Csrf())->token();
             }

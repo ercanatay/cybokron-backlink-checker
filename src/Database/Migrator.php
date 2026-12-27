@@ -35,15 +35,21 @@ final class Migrator
                 continue;
             }
 
-            $this->db->transaction(function () use ($sql, $version): void {
-                $this->db->pdo()->exec($sql);
-                $this->db->execute(
-                    'INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)',
-                    [$version, gmdate('c')]
-                );
+            // The insert comes first: it waits for another process with the same migration and then finds its row.
+            $isApplied = $this->db->transaction(function (\PDO $pdo) use ($sql, $version): bool {
+                $insert = $pdo->prepare('INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)');
+                $insert->execute([$version, gmdate('c')]);
+                if ($insert->rowCount() === 0) {
+                    return false;
+                }
+                $pdo->exec($sql);
+
+                return true;
             });
 
-            $this->logger->info('migration_applied', ['version' => $version]);
+            if ($isApplied) {
+                $this->logger->info('migration_applied', ['version' => $version]);
+            }
         }
     }
 }

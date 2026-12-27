@@ -21,9 +21,11 @@ return static function (TestRunner $t): void {
         'web schedule' => ['/projects/7/schedules', ['name' => 'S', 'targets' => $targets], [404, 403, 302, 302]],
         'web notification' => ['/projects/7/notifications', ['channel' => 'email', 'destination' => 'a@example.com'], [404, 403, 302, 302]],
         'web member' => ['/projects/7/members', ['email' => 'nobody@example.com'], [404, 403, 403, 302]],
+        'web member removal' => ['/projects/7/members/remove', ['email' => 'nobody@example.com'], [404, 403, 403, 302]],
         'web cancel' => ['/scans/5/cancel', [], [403, 403, 302, 302]],
         'api scan' => ['/api/v1/scans', ['project_id' => 7, 'urls' => $targets], [403, 403, 202, 202]],
         'api schedule' => ['/api/v1/schedules', ['project_id' => 7, 'targets' => $targets], [403, 403, 201, 201]],
+        'api member removal' => ['/api/v1/projects/7/members/remove', ['email' => 'nobody@example.com'], [403, 403, 403, 422]],
         'api cancel' => ['/api/v1/scans/5/cancel', [], [403, 403, 200, 200]],
     ];
     $changes = "SELECT (SELECT COUNT(*) FROM scans) + (SELECT COUNT(*) FROM schedules) + (SELECT COUNT(*) FROM notifications) + (SELECT COUNT(*) FROM jobs) + (SELECT COUNT(*) FROM scans WHERE status = 'cancelled') AS total";

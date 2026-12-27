@@ -201,6 +201,36 @@ final class WebController
     /**
      * @param array<string, string> $params
      */
+    public function removeProjectMember(Request $request, array $params): Response
+    {
+        $user = $this->requireUser();
+        $this->requireCsrf($request);
+
+        $projectId = (int) ($params['id'] ?? 0);
+        $project = $this->projects->findForUser($projectId, (int) $user['id']);
+        if ($project === null) {
+            return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
+        }
+
+        if (!Authz::canManageMembers($project, $user)) {
+            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
+        }
+
+        try {
+            $this->projects->removeMember($projectId, $request->input()->string('email'));
+            $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, [], $request->ip(), $request->userAgent());
+            $this->flash('success', $this->t('flash.member_updated'));
+        } catch (ValidationException $e) {
+            $this->flash('error', $this->validationMessage($e));
+        }
+
+        // An admin who left the project cannot open its page any more.
+        return Response::redirect($this->projects->findForUser($projectId, (int) $user['id']) === null ? '/dashboard' : '/projects/' . $projectId);
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
     public function addProjectNotification(Request $request, array $params): Response
     {
         $user = $this->requireUser();
@@ -483,7 +513,13 @@ final class WebController
         $scopesRaw = trim($input->string('scopes', 'scans:read'));
         $scopes = array_values(array_filter(array_map('trim', explode(',', $scopesRaw))));
 
-        $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
+        try {
+            $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
+        } catch (ValidationException $e) {
+            $this->flash('error', $this->validationMessage($e));
+            return Response::redirect('/dashboard');
+        }
+        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], [], $request->ip(), $request->userAgent());
 
         // The dashboard shows it once, together with the success message.
         $_SESSION['new_token'] = $token['plain'];

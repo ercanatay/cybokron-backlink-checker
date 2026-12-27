@@ -18,17 +18,55 @@ final class SessionManager
             return;
         }
 
+        ini_set('session.use_strict_mode', '1');
+        ini_set('session.use_only_cookies', '1');
+        // Otherwise PHP may clean up a session long before its time.
+        ini_set('session.gc_maxlifetime', (string) max((int) ini_get('session.gc_maxlifetime'), $this->lifetime()));
+
         session_name($this->config->string('SESSION_NAME', 'backlink_pro_session'));
         session_set_cookie_params([
-            'lifetime' => $this->config->int('SESSION_TTL_MINUTES', 120) * 60,
+            'lifetime' => $this->lifetime(),
             'path' => '/',
             'domain' => '',
-            'secure' => $this->config->bool('COOKIE_SECURE', false),
+            'secure' => $this->config->bool('COOKIE_SECURE', false) || !in_array(strtolower((string) ($_SERVER['HTTPS'] ?? '')), ['', 'off'], true),
             'httponly' => true,
             'samesite' => $this->config->string('COOKIE_SAMESITE', 'Lax'),
         ]);
 
         session_start();
+    }
+
+    /**
+     * Replaces the stored user with the current account, or signs out. Without this, a deactivated account or a removed
+     * role would keep working until the session ends.
+     *
+     * @param callable(int): ?array<string, mixed> $findUser Current account with its roles
+     */
+    public function refresh(callable $findUser): void
+    {
+        $stored = $this->user();
+        if ($stored === null) {
+            return;
+        }
+
+        $now = time();
+        // Sessions from older versions have no start time; it begins with their first request.
+        $_SESSION['signed_in_at'] ??= $now;
+        $user = $findUser((int) ($stored['id'] ?? 0));
+
+        if ($user === null
+            || (int) $user['is_active'] !== 1
+            || (int) $user['session_version'] !== (int) ($stored['session_version'] ?? 0)
+            || $now - (int) $_SESSION['signed_in_at'] >= $this->lifetime()
+        ) {
+            $_SESSION = array_intersect_key($_SESSION, ['guest_locale' => true]);
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                @session_regenerate_id(true);
+            }
+            return;
+        }
+
+        $_SESSION['user'] = $this->sessionUser($user);
     }
 
     /**
@@ -54,13 +92,8 @@ final class SessionManager
      */
     public function login(array $user): void
     {
-        $_SESSION['user'] = [
-            'id' => (int) $user['id'],
-            'email' => (string) $user['email'],
-            'display_name' => (string) $user['display_name'],
-            'locale' => (string) ($user['locale'] ?? 'en-US'),
-            'roles' => $user['roles'] ?? [],
-        ];
+        // Nothing from before the login is kept, above all not the CSRF token.
+        $_SESSION = ['user' => $this->sessionUser($user), 'signed_in_at' => time()];
         session_regenerate_id(true);
     }
 
@@ -72,5 +105,26 @@ final class SessionManager
             setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], (bool) $params['secure'], (bool) $params['httponly']);
         }
         session_destroy();
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     * @return array<string, mixed>
+     */
+    private function sessionUser(array $user): array
+    {
+        return [
+            'id' => (int) $user['id'],
+            'email' => (string) $user['email'],
+            'display_name' => (string) $user['display_name'],
+            'locale' => (string) ($user['locale'] ?? 'en-US'),
+            'roles' => $user['roles'] ?? [],
+            'session_version' => (int) ($user['session_version'] ?? 0),
+        ];
+    }
+
+    private function lifetime(): int
+    {
+        return max(1, $this->config->int('SESSION_TTL_MINUTES', 120)) * 60;
     }
 }

@@ -58,6 +58,7 @@ final class App
     private Router $router;
     private Responder $responder;
     private RateLimiter $rateLimiter;
+    private AuthService $auth;
     private WebController $web;
     private ApiController $api;
     private ScanService $scanService;
@@ -66,6 +67,7 @@ final class App
     private WebhookService $webhookService;
     private RetentionService $retentionService;
     private UpdaterService $updaterService;
+    private TokenService $tokenService;
     private Translator $translator;
 
     public function __construct(private readonly string $rootPath)
@@ -88,6 +90,7 @@ final class App
         $csrf = new Csrf();
         $auth = new AuthService($this->db, $passwordHasher, $this->config, $this->logger);
         $auth->bootstrapDefaults();
+        $this->auth = $auth;
 
         $normalizer = new UrlNormalizer();
         $http = new HttpClient($this->config);
@@ -119,7 +122,8 @@ final class App
         );
 
         $exports = new ExportService($this->db, $this->config);
-        $tokenService = new TokenService($this->db);
+        $tokenService = new TokenService($this->db, $this->config->int('API_TOKEN_TTL_DAYS', 90));
+        $this->tokenService = $tokenService;
         $tokenAuth = new TokenAuthService($tokenService, $auth);
 
         $webhookService = new WebhookService($http, $this->db, $this->config);
@@ -135,7 +139,7 @@ final class App
             $this->config->string('APP_DEFAULT_LOCALE', 'en-US')
         );
 
-        if ($this->session->user() === null && empty($_SESSION['guest_locale'])) {
+        if (empty($_SESSION['guest_locale'])) {
             $_SESSION['guest_locale'] = $detectedLocale;
         }
 
@@ -174,7 +178,8 @@ final class App
             $scheduleService,
             $exports,
             $webhookService,
-            $this->db
+            $this->db,
+            $audit
         );
 
         $this->router = new Router();
@@ -216,6 +221,7 @@ final class App
         }
 
         try {
+            $this->session->refresh($this->auth->userWithRoles(...));
             $isApi = str_starts_with($request->path(), '/api/');
             $matched = $this->router->match($request);
 
@@ -317,6 +323,16 @@ final class App
         return $this->retentionService;
     }
 
+    public function auth(): AuthService
+    {
+        return $this->auth;
+    }
+
+    public function tokens(): TokenService
+    {
+        return $this->tokenService;
+    }
+
     public function db(): Database
     {
         return $this->db;
@@ -350,6 +366,7 @@ final class App
         $this->router->add('POST', '/projects', fn(Request $r, array $p = []) => $this->web->createProject($r));
         $this->router->add('GET', '/projects/{id}', fn(Request $r, array $p) => $this->web->showProject($r, $p));
         $this->router->add('POST', '/projects/{id}/members', fn(Request $r, array $p) => $this->web->addProjectMember($r, $p));
+        $this->router->add('POST', '/projects/{id}/members/remove', fn(Request $r, array $p) => $this->web->removeProjectMember($r, $p));
         $this->router->add('POST', '/projects/{id}/notifications', fn(Request $r, array $p) => $this->web->addProjectNotification($r, $p));
         $this->router->add('POST', '/projects/{id}/scans', fn(Request $r, array $p) => $this->web->createScan($r, $p));
         $this->router->add('POST', '/projects/{id}/saved-views', fn(Request $r, array $p) => $this->web->saveView($r, $p));
@@ -365,6 +382,10 @@ final class App
 
         // API routes
         $this->router->add('POST', '/api/v1/auth/login', fn(Request $r, array $p = []) => $this->api->login($r), 'login');
+        $this->router->add('POST', '/api/v1/auth/logout', fn(Request $r, array $p = []) => $this->api->logout($r));
+        $this->router->add('GET', '/api/v1/tokens', fn(Request $r, array $p = []) => $this->api->listTokens($r));
+        $this->router->add('POST', '/api/v1/tokens/{tokenId}/revoke', fn(Request $r, array $p) => $this->api->revokeToken($r, $p));
+        $this->router->add('POST', '/api/v1/projects/{projectId}/members/remove', fn(Request $r, array $p) => $this->api->removeProjectMember($r, $p));
         $this->router->add('POST', '/api/v1/projects', fn(Request $r, array $p = []) => $this->api->createProject($r));
         $this->router->add('POST', '/api/v1/scans', fn(Request $r, array $p = []) => $this->api->createScan($r));
         $this->router->add('GET', '/api/v1/scans/{scanId}', fn(Request $r, array $p) => $this->api->showScan($r, $p));

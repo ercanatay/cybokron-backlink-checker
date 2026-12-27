@@ -9,6 +9,7 @@ use BacklinkChecker\Http\Authz;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Security\TokenService;
+use BacklinkChecker\Services\AuditService;
 use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\ExportService;
 use BacklinkChecker\Services\ProjectService;
@@ -29,7 +30,8 @@ final class ApiController
         private readonly ScheduleService $schedules,
         private readonly ExportService $exports,
         private readonly WebhookService $webhooks,
-        private readonly Database $db
+        private readonly Database $db,
+        private readonly AuditService $audit
     ) {
     }
 
@@ -39,24 +41,79 @@ final class ApiController
         $email = $input->string('email');
         $password = $input->string('password');
         $name = $input->string('token_name', 'API Token');
-        $scopes = $input->has('scopes') ? $input->lines('scopes') : ['*'];
+        $scopes = $input->lines('scopes');
 
         $user = $this->auth->authenticate($email, $password);
         if ($user === null) {
             return $this->error('auth_failed', 'Invalid credentials', 401);
         }
 
-        $token = $this->tokens->createToken((int) $user['id'], $name, array_values($scopes));
+        try {
+            $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
+        } catch (ValidationException $e) {
+            return $this->error('validation_error', $e->getMessage(), 422);
+        }
+        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], [], $request->ip(), $request->userAgent());
 
         return Response::json([
             'token' => $token['plain'],
             'token_id' => $token['id'],
+            'expires_at' => $token['expires_at'],
             'user' => [
                 'id' => $user['id'],
                 'email' => $user['email'],
                 'roles' => $user['roles'],
             ],
         ], 201);
+    }
+
+    /**
+     * Revokes the token of the request itself, so it needs no scope.
+     */
+    public function logout(Request $request): Response
+    {
+        $user = $this->requireTokenUser($request, []);
+
+        return $this->revoke($request, (int) $user['id'], (int) $user['token']['id']);
+    }
+
+    public function listTokens(Request $request): Response
+    {
+        $user = $this->requireTokenUser($request, ['tokens:manage']);
+
+        return Response::json(['tokens' => $this->tokens->listForUser((int) $user['id'])]);
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function revokeToken(Request $request, array $params): Response
+    {
+        $user = $this->requireTokenUser($request, ['tokens:manage']);
+
+        return $this->revoke($request, (int) $user['id'], (int) ($params['tokenId'] ?? 0));
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function removeProjectMember(Request $request, array $params): Response
+    {
+        $user = $this->requireTokenUser($request, ['projects:write']);
+        $projectId = (int) ($params['projectId'] ?? 0);
+        $project = $this->projects->findForUser($projectId, (int) $user['id']);
+        if ($project === null || !Authz::canManageMembers($project, $user)) {
+            return $this->error('forbidden', 'Project access denied', 403);
+        }
+
+        try {
+            $this->projects->removeMember($projectId, $request->input()->string('email'));
+        } catch (ValidationException $e) {
+            return $this->error('validation_error', $e->getMessage(), 422);
+        }
+        $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, [], $request->ip(), $request->userAgent());
+
+        return Response::json(['status' => 'removed']);
     }
 
     public function createProject(Request $request): Response
@@ -286,6 +343,16 @@ final class ApiController
         }
 
         return $user;
+    }
+
+    private function revoke(Request $request, int $userId, int $tokenId): Response
+    {
+        if (!$this->tokens->revoke($tokenId, $userId)) {
+            return $this->error('not_found', 'Token not found', 404);
+        }
+        $this->audit->log($userId, 'token.revoke', 'token', (string) $tokenId, [], $request->ip(), $request->userAgent());
+
+        return Response::json(['status' => 'revoked']);
     }
 
     private function error(string $code, string $message, int $status): Response

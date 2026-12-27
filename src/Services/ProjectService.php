@@ -94,11 +94,43 @@ final class ProjectService
             throw new ValidationException('User email not found', ['message_key' => 'validation.user_not_found']);
         }
 
+        if ($role !== 'admin') {
+            $this->requireOtherAdmin($projectId, (int) $user['id']);
+        }
+
         $this->db->execute(
             'INSERT INTO project_members(project_id, user_id, role, created_at) VALUES (?, ?, ?, ?) '
             . 'ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role',
             [$projectId, $user['id'], $role, gmdate('c')]
         );
+    }
+
+    /**
+     * @throws ValidationException if the user is no member or the only admin
+     */
+    public function removeMember(int $projectId, string $email): void
+    {
+        $member = $this->db->fetchOne(
+            'SELECT u.id FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ? AND u.email = ?',
+            [$projectId, trim(strtolower($email))]
+        );
+        if ($member === null) {
+            throw new ValidationException('User email not found', ['message_key' => 'validation.user_not_found']);
+        }
+
+        $this->requireOtherAdmin($projectId, (int) $member['id']);
+        $this->db->execute('DELETE FROM project_members WHERE project_id = ? AND user_id = ?', [$projectId, $member['id']]);
+    }
+
+    /**
+     * Without an admin nobody could manage the project again.
+     */
+    private function requireOtherAdmin(int $projectId, int $userId): void
+    {
+        $admins = array_column($this->db->fetchAll("SELECT user_id FROM project_members WHERE project_id = ? AND role = 'admin'", [$projectId]), 'user_id');
+        if (array_map(intval(...), $admins) === [$userId]) {
+            throw new ValidationException('A project needs at least one admin', ['message_key' => 'validation.last_admin']);
+        }
     }
 
     /**

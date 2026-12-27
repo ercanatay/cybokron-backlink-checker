@@ -180,7 +180,7 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
           </div>
           <div class="f">
             <label for="api-token-scopes"><?= $e($t('api.scopes')) ?></label>
-            <textarea id="api-token-scopes" class="m" name="scopes" rows="4" dir="ltr" aria-describedby="api-token-scopes-hint">scans:read, scans:write, projects:write, exports:read, schedules:write, webhooks:test</textarea>
+            <textarea id="api-token-scopes" class="m" name="scopes" rows="4" dir="ltr" aria-describedby="api-token-scopes-hint">scans:read, scans:write, projects:write, exports:read, schedules:write, webhooks:test, tokens:manage</textarea>
             <p class="hint" id="api-token-scopes-hint"><?= $e($t('api.scopes_hint')) ?></p>
           </div>
           <div class="actions"><button type="submit" class="btn"><?= $e($t('api.create')) ?></button></div>

@@ -22,6 +22,18 @@ $post = $input['post'];
 if ($input['csrf']) {
     $post['_csrf'] = (new Csrf())->token();
 }
+// The account is read from the database again on every request, so the given user has to exist there. "sql" can change it afterwards.
+if (is_array($user = $input['session']['user'] ?? null)) {
+    $app->db()->execute(
+        'INSERT INTO users(id, email, password_hash, display_name, locale, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) '
+        . 'ON CONFLICT(id) DO UPDATE SET email = excluded.email, display_name = excluded.display_name, locale = excluded.locale',
+        [$user['id'], $user['email'], 'x', $user['display_name'], $user['locale'], '2026-01-01', '2026-01-01']
+    );
+    $app->db()->execute('DELETE FROM user_roles WHERE user_id = ?', [$user['id']]);
+    foreach ($user['roles'] as $role) {
+        $app->db()->execute('INSERT INTO user_roles(user_id, role_id, created_at) SELECT ?, id, ? FROM roles WHERE name = ?', [$user['id'], '2026-01-01', $role]);
+    }
+}
 foreach ($input['sql'] as $sql) {
     $app->db()->execute($sql);
 }

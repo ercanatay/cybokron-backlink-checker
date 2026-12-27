@@ -27,6 +27,7 @@ final class Config
             'DB_PATH' => 'data/app.sqlite',
             'SECURITY_FORCE_HTTPS' => 'false',
             'SESSION_NAME' => 'backlink_pro_session',
+            'API_TOKEN_TTL_DAYS' => '90',
             'SESSION_TTL_MINUTES' => '120',
             'COOKIE_SECURE' => 'false',
             'COOKIE_SAMESITE' => 'Lax',

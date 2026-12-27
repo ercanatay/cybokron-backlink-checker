@@ -7,6 +7,7 @@ namespace BacklinkChecker\Services;
 use BacklinkChecker\Config\Config;
 use BacklinkChecker\Database\Database;
 use BacklinkChecker\Exceptions\ConfigurationException;
+use BacklinkChecker\Exceptions\ValidationException;
 use BacklinkChecker\Logging\JsonLogger;
 use BacklinkChecker\Security\PasswordHasher;
 
@@ -91,6 +92,8 @@ final class AuthService
 
         $user = $this->db->fetchOne('SELECT * FROM users WHERE email = ? AND is_active = 1', [trim(strtolower($email))]);
         if ($user === null) {
+            // As slow as a real check, so the response time does not tell which accounts exist.
+            $this->hasher->hash($password);
             return null;
         }
 
@@ -108,7 +111,7 @@ final class AuthService
      */
     public function userWithRoles(int $userId): ?array
     {
-        $user = $this->db->fetchOne('SELECT id, email, display_name, locale, is_active FROM users WHERE id = ?', [$userId]);
+        $user = $this->db->fetchOne('SELECT id, email, display_name, locale, is_active, session_version FROM users WHERE id = ?', [$userId]);
         if ($user === null) {
             return null;
         }
@@ -146,5 +149,58 @@ final class AuthService
     public function updateLocale(int $userId, string $locale): void
     {
         $this->db->execute('UPDATE users SET locale = ?, updated_at = ? WHERE id = ?', [$locale, gmdate('c'), $userId]);
+    }
+
+    public function userIdByEmail(string $email): ?int
+    {
+        $user = $this->db->fetchOne('SELECT id FROM users WHERE email = ?', [trim(strtolower($email))]);
+
+        return $user === null ? null : (int) $user['id'];
+    }
+
+    /**
+     * Ends all sessions of the user. The caller also revokes the API tokens.
+     *
+     * @throws ValidationException if the password is not acceptable
+     */
+    public function setPassword(int $userId, string $password): void
+    {
+        $problem = self::passwordProblem($password);
+        if ($problem !== null) {
+            throw new ValidationException('The password ' . $problem);
+        }
+
+        $this->db->execute(
+            'UPDATE users SET password_hash = ?, session_version = session_version + 1, updated_at = ? WHERE id = ?',
+            [$this->hasher->hash($password), gmdate('c'), $userId]
+        );
+    }
+
+    public function endSessions(int $userId): void
+    {
+        $this->db->execute('UPDATE users SET session_version = session_version + 1, updated_at = ? WHERE id = ?', [gmdate('c'), $userId]);
+    }
+
+    /**
+     * @throws ValidationException if no administrator would be left
+     */
+    public function setActive(int $userId, bool $isActive): void
+    {
+        if (!$isActive && $this->hasRole($userId, 'admin')) {
+            $others = $this->db->fetchOne(
+                'SELECT COUNT(*) AS c FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id '
+                . "WHERE r.name = 'admin' AND u.is_active = 1 AND u.id <> ?",
+                [$userId]
+            );
+            if ((int) ($others['c'] ?? 0) === 0) {
+                throw new ValidationException('This is the last active administrator');
+            }
+        }
+
+        // The new version also keeps old sessions out after a later activation.
+        $this->db->execute(
+            'UPDATE users SET is_active = ?, session_version = session_version + 1, updated_at = ? WHERE id = ?',
+            [$isActive ? 1 : 0, gmdate('c'), $userId]
+        );
     }
 }
