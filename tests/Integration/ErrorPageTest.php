@@ -114,6 +114,23 @@ return static function (TestRunner $t): void {
         $t->assertTrue(str_contains($response['log'], 'csrf_rejected'), 'reference can be found in the log');
     });
 
+    $t->test('form without a token is rejected when the session has none', static function () use ($t, $request, $contains, $user): void {
+        $forms = [
+            ['/login', ['email' => 'admin@example.com', 'password' => 'ChangeThisNow!'], []],
+            ['/projects', ['name' => 'P', 'root_domain' => 'example.com'], $user(['admin'])],
+        ];
+        foreach ($forms as [$path, $post, $session]) {
+            foreach ([[], ['_csrf' => '']] as $token) {
+                $response = $request($path, ['method' => 'POST', 'csrf' => false, 'post' => $post + $token, 'session' => $session]);
+                $t->assertSame(400, $response['status'], $path);
+                $contains($response, ['Error 400: </span>Security token mismatch</h1>']);
+            }
+
+            $response = $request($path, ['method' => 'POST', 'post' => $post, 'session' => $session]);
+            $t->assertSame(302, $response['status'], $path . ' with a valid token');
+        }
+    });
+
     $t->test('missing permission shows the 403 card', static function () use ($t, $request, $contains, $user): void {
         $response = $request('/settings/updater/check', ['method' => 'POST', 'session' => $user(['viewer'])]);
         $t->assertSame(403, $response['status']);

@@ -19,6 +19,7 @@ final class Csrf
     {
         $sessionToken = $_SESSION['_csrf_token'] ?? '';
 
-        return is_string($token) && is_string($sessionToken) && hash_equals($sessionToken, $token);
+        // A session without a token must not match a form without one.
+        return is_string($token) && is_string($sessionToken) && $sessionToken !== '' && hash_equals($sessionToken, $token);
     }
 }

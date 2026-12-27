@@ -21,6 +21,18 @@ return static function (TestRunner $t): void {
         $t->assertTrue(!$csrf->validate('invalid'));
     });
 
+    $t->test('csrf rejects empty tokens', static function () use ($t): void {
+        $session = $_SESSION ?? [];
+        try {
+            foreach ([[], ['_csrf_token' => ''], ['_csrf_token' => null], ['_csrf_token' => 'expected']] as $_SESSION) {
+                $t->assertTrue(!(new Csrf())->validate(''), 'empty token');
+                $t->assertTrue(!(new Csrf())->validate(null), 'missing token');
+            }
+        } finally {
+            $_SESSION = $session;
+        }
+    });
+
     $t->test('rate limiter blocks after limit', static function () use ($t): void {
         $tmpDb = sys_get_temp_dir() . '/backlink_checker_test_rl_' . uniqid('', true) . '.sqlite';
         $db = new Database($tmpDb);
