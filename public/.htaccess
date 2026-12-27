@@ -1,0 +1,14 @@
+# Pass the Authorization header to PHP-FPM (required for API bearer tokens)
+CGIPassAuth On
+
+# Keep the application's framing policy when the server config sets its own value
+<IfModule mod_headers.c>
+    Header always set X-Frame-Options "DENY"
+</IfModule>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [L]
+</IfModule>
