@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Handles one request in its own process, because http_response_code() only works before any output.
- * Reads a JSON description from STDIN and prints the status, the body and the session as JSON.
+ * Reads a JSON description from STDIN and prints the status, the body, the session and the queried rows as JSON.
  */
 
 require_once __DIR__ . '/../../bootstrap/autoload.php';
@@ -33,5 +33,6 @@ $app->run(new Request(
     ''
 ));
 $body = (string) ob_get_clean();
+$rows = isset($input['query']) ? $app->db()->fetchAll($input['query']) : [];
 
-echo json_encode(['status' => http_response_code(), 'body' => $body, 'session' => $_SESSION], JSON_THROW_ON_ERROR);
+echo json_encode(['status' => http_response_code(), 'body' => $body, 'session' => $_SESSION, 'rows' => $rows], JSON_THROW_ON_ERROR);

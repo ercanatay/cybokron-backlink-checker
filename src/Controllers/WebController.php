@@ -383,7 +383,11 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+
         $projectId = (int) ($params['id'] ?? 0);
+        if ($this->projects->findForUser($projectId, (int) $user['id']) === null) {
+            return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
+        }
 
         $this->savedViews->save(
             (int) $user['id'],

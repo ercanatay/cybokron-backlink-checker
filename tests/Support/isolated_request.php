@@ -5,8 +5,8 @@ declare(strict_types=1);
 /**
  * Handles one web request with its own process, database and session.
  *
- * @param array<string, mixed> $options method, session, post, csrf, server, sql, env, errorTemplate
- * @return array{status: int, body: string, session: array<string, mixed>, log: string}
+ * @param array<string, mixed> $options method, session, post, csrf, server, sql, query, env, errorTemplate
+ * @return array{status: int, body: string, session: array<string, mixed>, rows: array<int, array<string, mixed>>, log: string} rows holds the result of query after the request
  */
 return static function (string $path, array $options = []): array {
     $root = dirname(__DIR__, 2);
@@ -47,6 +47,7 @@ return static function (string $path, array $options = []): array {
             'csrf' => $options['csrf'] ?? true,
             'server' => $options['server'] ?? [],
             'sql' => $options['sql'] ?? [],
+            'query' => $options['query'] ?? null,
         ], JSON_THROW_ON_ERROR | JSON_FORCE_OBJECT));
         fclose($pipes[0]);
         $output = (string) stream_get_contents($pipes[1]);
