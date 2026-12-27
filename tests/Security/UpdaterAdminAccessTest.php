@@ -108,6 +108,7 @@ return static function (TestRunner $t): void {
         $app = null;
         $cleanup($tmpDir);
 
-        $t->assertTrue(str_contains($output, '<h1>Error</h1>'), 'runtime csrf error should render generic error response');
+        $t->assertTrue(str_contains($output, '<h1><span class="sr">Error 400: </span>Security token mismatch</h1>'), 'csrf error should render the 400 error page');
+        $t->assertSame(null, $_SESSION['_flash'] ?? null, 'no updater job should be queued');
     });
 };

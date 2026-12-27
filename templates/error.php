@@ -1,20 +1,38 @@
-<!doctype html>
-<html lang="<?= htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') ?>" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Error <?= (int) $status ?></title>
-  <style>
-    body { margin:0; font-family:"IBM Plex Sans","Segoe UI",sans-serif; display:grid; min-height:100vh; place-items:center; background:#f8fafc; color:#111827; }
-    .card { border:1px solid #d1d5db; border-radius:14px; background:#fff; padding:26px; max-width:520px; }
-    a { color:#1d4ed8; }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <h1>Error <?= (int) $status ?></h1>
-    <p><?= htmlspecialchars((string) $message, ENT_QUOTES, 'UTF-8') ?></p>
-    <p><a href="/dashboard">Back to dashboard</a></p>
-  </main>
+<?php
+/**
+ * @var int $status
+ * @var string $title
+ * @var string $message
+ * @var string|null $reference Correlation id for support
+ */
+$prefix = $t('errors.code_prefix', ['code' => (string) $status]);
+?>
+<?= $partial('head', ['title' => $prefix . ' ' . $title]) ?>
+<body class="app">
+<?= $partial('skip_link') ?>
+<main id="main" class="errpage">
+  <div class="errcard">
+    <div class="brand"><?= $partial('logo', ['surface' => 'surface']) ?><span><?= $e($t('app.name')) ?></span></div>
+    <p class="code" aria-hidden="true"><?= $status ?></p>
+    <div style="display:grid;gap:8px">
+      <h1><span class="sr"><?= $e($prefix) ?> </span><?= $e($title) ?></h1>
+      <p><?= $e($message) ?></p>
+      <?php if ($status === 403): ?>
+        <p class="muted"><?= $e($t('errors.forbidden_help')) ?></p>
+      <?php endif; ?>
+    </div>
+    <?php if ($reference !== null): ?>
+      <dl class="facts" style="grid-template-columns:minmax(0,1fr)"><div><dt><?= $e($t('errors.reference')) ?></dt><dd class="mono break" dir="ltr"><?= $e($reference) ?></dd></div></dl>
+    <?php endif; ?>
+    <div class="actions">
+      <?php if ($status === 429): ?>
+        <a href="/login" class="btn"><?= $e($t('errors.to_login')) ?></a>
+      <?php else: ?>
+        <a href="/dashboard" class="btn"><?= $e($t('errors.to_dashboard')) ?></a>
+      <?php endif; ?>
+    </div>
+  </div>
+</main>
+<?= $partial('foot') ?>
 </body>
 </html>

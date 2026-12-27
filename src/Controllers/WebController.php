@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace BacklinkChecker\Controllers;
 
 use BacklinkChecker\Database\Database;
+use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Exceptions\ValidationException;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
@@ -601,7 +602,7 @@ final class WebController
     {
         $token = (string) ($request->post['_csrf'] ?? '');
         if (!$this->csrf->validate($token)) {
-            throw new \RuntimeException($this->t('errors.csrf'));
+            throw new CsrfException();
         }
     }
 

@@ -12,6 +12,7 @@ use BacklinkChecker\Database\Database;
 use BacklinkChecker\Database\Migrator;
 use BacklinkChecker\Domain\Url\LinkClassifier;
 use BacklinkChecker\Domain\Url\UrlNormalizer;
+use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Http\RateLimiter;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Responder;
@@ -43,6 +44,7 @@ use BacklinkChecker\Services\TelemetryService;
 use BacklinkChecker\Services\TokenAuthService;
 use BacklinkChecker\Services\UpdaterService;
 use BacklinkChecker\Services\WebhookService;
+use BacklinkChecker\Support\ViewFormatter;
 use BacklinkChecker\Support\ViewRenderer;
 
 final class App
@@ -218,15 +220,19 @@ final class App
 
             if ($request->path() === '/login' && $request->method() === 'POST') {
                 if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900)) {
-                    $this->responder->emit(Response::html('<h1>Too many login attempts</h1>', 429), $this->securityHeaders($correlationId));
+                    $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
                     return;
                 }
             }
 
             $matched = $this->router->match($request);
             if ($matched === null) {
-                $response = Response::html('<h1>Not Found</h1>', 404);
-                $this->responder->emit($response, $this->securityHeaders($correlationId));
+                if (str_starts_with($request->path(), '/api/')) {
+                    $this->responder->emit(Response::html('<h1>Not Found</h1>', 404), $this->securityHeaders($correlationId));
+                    return;
+                }
+
+                $this->emitErrorPage(404, 'errors.not_found', $correlationId);
                 return;
             }
 
@@ -250,25 +256,24 @@ final class App
                 return;
             }
 
-            $this->responder->emit(
-                Response::html('<h1>Error</h1><p>' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8') . '</p>', 400),
-                $this->securityHeaders($correlationId)
-            );
+            if ($e instanceof CsrfException) {
+                $this->logger->warning('csrf_rejected', ['path' => $request->path(), 'correlation_id' => $correlationId]);
+                $this->emitErrorPage(400, 'errors.csrf', $correlationId);
+                return;
+            }
+
+            // Database errors are RuntimeExceptions too: the details go to the log, not to the page.
+            $this->logFailure($e, $request, $correlationId);
+            $this->emitErrorPage(400, 'errors.server', $correlationId, 'errors.title_500', $e);
         } catch (\Throwable $e) {
-            $this->logger->error('request_failed', [
-                'message' => $e->getMessage(),
-                'trace' => $this->config->bool('APP_DEBUG', false) ? $e->getTraceAsString() : null,
-                'path' => $request->path(),
-                'correlation_id' => $correlationId,
-            ]);
+            $this->logFailure($e, $request, $correlationId);
 
             if (str_starts_with($request->path(), '/api/')) {
                 $this->emitJsonError('server_error', 'Unexpected server error', 500, $correlationId);
                 return;
             }
 
-            $message = $this->config->bool('APP_DEBUG', false) ? htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8') : 'Unexpected server error';
-            $this->responder->emit(Response::html('<h1>Error</h1><p>' . $message . '</p>', 500), $this->securityHeaders($correlationId));
+            $this->emitErrorPage(500, 'errors.server', $correlationId, null, $e);
         }
     }
 
@@ -371,6 +376,47 @@ final class App
             'Content-Security-Policy' => "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';",
             'X-Correlation-Id' => $correlationId,
         ];
+    }
+
+    /**
+     * Error card for web requests. With APP_DEBUG the message of $cause replaces the translated text.
+     */
+    private function emitErrorPage(
+        int $status,
+        string $messageKey,
+        string $correlationId,
+        ?string $titleKey = null,
+        ?\Throwable $cause = null
+    ): void {
+        try {
+            $locale = $this->session->locale();
+            $message = $cause !== null && $this->config->bool('APP_DEBUG', false)
+                ? $cause->getMessage()
+                : $this->translator->trans($messageKey, [], $locale);
+            $title = $titleKey === null ? null : $this->translator->trans($titleKey, [], $locale);
+            $reference = in_array($status, [400, 500], true) ? $correlationId : null;
+
+            $response = Response::html($this->web->renderError($status, $message, $title, $reference), $status);
+        } catch (\Throwable $e) {
+            // The card itself failed. Plain markup without templates or catalogs, so this cannot fail again.
+            $this->logger->error('error_page_failed', ['message' => $e->getMessage(), 'correlation_id' => $correlationId]);
+            $response = Response::html(
+                '<!doctype html><title>500</title><h1>500 Internal Server Error</h1><p>' . ViewFormatter::escape($correlationId) . '</p>',
+                500
+            );
+        }
+
+        $this->responder->emit($response, $this->securityHeaders($correlationId));
+    }
+
+    private function logFailure(\Throwable $e, Request $request, string $correlationId): void
+    {
+        $this->logger->error('request_failed', [
+            'message' => $e->getMessage(),
+            'trace' => $this->config->bool('APP_DEBUG', false) ? $e->getTraceAsString() : null,
+            'path' => $request->path(),
+            'correlation_id' => $correlationId,
+        ]);
     }
 
     private function emitJsonError(string $code, string $message, int $status, string $correlationId): void
