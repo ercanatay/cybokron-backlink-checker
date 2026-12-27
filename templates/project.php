@@ -14,6 +14,7 @@ use BacklinkChecker\Support\ViewFormatter;
  * @var bool $canManageMembers
  * @var array{type: string, message: string}|null $flash
  * @var string|null $errorField Id of the field that caused the error in $flash
+ * @var string|null $newSecret Generated webhook secret, only on the first page after its creation
  */
 $path = '/projects/' . (int) $project['id'];
 $invalid = static fn (string $id): string => $errorField === $id ? ' aria-invalid="true"' : '';
@@ -48,6 +49,13 @@ $filterTags = static function (string $json) use ($t): array {
 
   <?php if ($flash !== null): ?>
     <?= $partial('flash', $flash) ?>
+  <?php endif; ?>
+
+  <?php if ($newSecret !== null): ?>
+    <div class="token" role="alert">
+      <p><strong><?= $e($t('notification.secret_created')) ?></strong></p>
+      <div class="token-row"><code class="mono break" dir="ltr"><?= $e($newSecret) ?></code></div>
+    </div>
   <?php endif; ?>
 
   <div class="lead-pair">
@@ -308,7 +316,7 @@ $filterTags = static function (string $json) use ($t): array {
             </div>
             <div class="f">
               <label for="notification-secret"><?= $e($t('notification.secret')) ?></label>
-              <input id="notification-secret" type="password" name="secret" autocomplete="off" dir="ltr" aria-describedby="notification-secret-hint">
+              <input id="notification-secret" type="password" name="secret" autocomplete="off" dir="ltr" aria-describedby="notification-secret-hint"<?= $invalid('notification-secret') ?>>
               <p class="hint" id="notification-secret-hint"><?= $e($t('notification.secret_hint')) ?></p>
             </div>
             <div class="actions"><button type="submit" class="btn"<?= $disabled($canEdit) ?>><?= $e($t('notification.add')) ?></button></div>

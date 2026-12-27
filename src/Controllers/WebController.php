@@ -141,8 +141,12 @@ final class WebController
         $schedules = $this->schedules->listByProject($projectId);
         $flash = $this->pullFlash();
 
+        $newSecret = $_SESSION['new_webhook_secret'] ?? null;
+        unset($_SESSION['new_webhook_secret']);
+
         // The forms only explain these rules; every POST action checks them again.
         return Response::html($this->render('project', [
+            'newSecret' => $newSecret,
             'project' => $project,
             'scans' => $scans,
             'members' => $members,
@@ -160,6 +164,7 @@ final class WebController
                 'schedule:validation.rrule' => 'schedule-rrule',
                 'schedule:validation.timezone' => 'schedule-timezone',
                 'validation.channel' => 'notification-channel',
+                'validation.secret' => 'notification-secret',
                 'validation.user_not_found' => 'member-email',
                 default => null,
             },
@@ -250,7 +255,7 @@ final class WebController
         }
 
         try {
-            $this->projects->addNotification(
+            $notification = $this->projects->addNotification(
                 $projectId,
                 (int) $user['id'],
                 $input->string('channel'),
@@ -258,6 +263,8 @@ final class WebController
                 $input->string('secret')
             );
             $this->flash('success', $this->t('flash.notification_added'));
+            // The project page shows it once; nobody can read it again later.
+            $_SESSION['new_webhook_secret'] = $notification['new_secret'];
         } catch (ValidationException $e) {
             $this->flashValidation($e);
         }

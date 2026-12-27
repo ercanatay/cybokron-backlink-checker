@@ -64,6 +64,7 @@ final class App
     private AuthService $auth;
     private WebController $web;
     private ApiController $api;
+    private ProjectService $projectService;
     private ScanService $scanService;
     private QueueService $queue;
     private ScheduleService $scheduleService;
@@ -194,6 +195,7 @@ final class App
 
         $this->responder = new Responder();
 
+        $this->projectService = $projectService;
         $this->scanService = $scanService;
         $this->queue = $queue;
         $this->scheduleService = $scheduleService;
@@ -314,6 +316,11 @@ final class App
     public function queue(): QueueService
     {
         return $this->queue;
+    }
+
+    public function projects(): ProjectService
+    {
+        return $this->projectService;
     }
 
     public function scans(): ScanService

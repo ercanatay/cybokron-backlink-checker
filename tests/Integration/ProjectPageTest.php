@@ -153,6 +153,7 @@ return static function (TestRunner $t): void {
             ['schedules', ['name' => 'S', 'targets' => ' '], 'schedule-targets', 'At least one valid URL is required'],
             ['schedules', ['name' => 'S', 'targets' => 'https://example.org/a', 'root_domain' => ''], 'schedule-root-domain', 'Invalid root domain'],
             ['notifications', ['channel' => 'sms', 'destination' => '1'], 'notification-channel', 'Invalid notification channel'],
+            ['notifications', ['channel' => 'webhook', 'destination' => 'https://hooks.example/a', 'secret' => 'short'], 'notification-secret', 'The secret needs at least 16 characters'],
             ['members', ['email' => 'nobody@example.com'], 'member-email', 'User email not found'],
         ];
         foreach ($cases as [$form, $post, $id, $message]) {
@@ -173,6 +174,25 @@ return static function (TestRunner $t): void {
         $saved = $request('/projects/7/saved-views', ['method' => 'POST', 'session' => $rejected['session'], 'post' => ['name' => 'V'], 'sql' => $project('admin')]);
         $page = $request('/projects/7', ['session' => $saved['session'], 'sql' => $project('admin')]);
         $t->assertTrue(str_contains($page['body'], 'Saved view added') && !str_contains($page['body'], 'aria-invalid'));
+    });
+
+    $t->test('a generated webhook secret is shown only once', static function () use ($t, $request, $user, $project): void {
+        $add = static fn (array $post): array => $request('/projects/7/notifications', ['method' => 'POST', 'session' => $user(), 'post' => $post + ['channel' => 'webhook', 'destination' => 'https://hooks.example/a'], 'sql' => $project('editor'), 'query' => 'SELECT secret FROM notifications']);
+        $created = $add([]);
+        $secret = (string) $created['rows'][0]['secret'];
+        $t->assertTrue(str_starts_with($secret, 'whsec_'));
+        $page = static fn (array $session): array => $request('/projects/7', ['session' => $session, 'sql' => $project('editor')]);
+        $first = $page($created['session']);
+        $t->assertSame(1, substr_count($first['body'], $secret));
+        $t->assertTrue(str_contains($first['body'], 'Webhook secret created. Save it now'));
+        $second = $page($first['session']);
+        $t->assertTrue(!str_contains($second['body'], 'whsec_') && !str_contains($second['body'], 'class="token"'));
+
+        $own = $add(['secret' => 'a-secret-of-my-own']);
+        $t->assertSame('a-secret-of-my-own', $own['rows'][0]['secret']);
+        $t->assertTrue(!str_contains($page($own['session'])['body'], 'a-secret-of-my-own'));
+        $t->assertSame([], $add(['secret' => 'short'])['rows']);
+        $t->assertSame([['secret' => null]], $add(['channel' => 'email', 'destination' => 'a@example.com', 'secret' => 'short'])['rows'], 'other channels have no signature');
     });
 
     $t->test('only editors see complete notification addresses', static function () use ($t, $request): void {

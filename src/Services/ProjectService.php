@@ -141,19 +141,53 @@ final class ProjectService
         return $this->db->fetchAll('SELECT * FROM notifications WHERE project_id = ? ORDER BY created_at DESC', [$projectId]);
     }
 
-    public function addNotification(int $projectId, int $createdBy, string $channel, string $destination, ?string $secret): int
+    /**
+     * A webhook always gets a secret of its own. With a shared one, a project could pass its signed messages on as those of another project.
+     *
+     * @return array{id: int, new_secret: string|null} new_secret is set if it was generated here
+     */
+    public function addNotification(int $projectId, int $createdBy, string $channel, string $destination, string $secret = ''): array
     {
         $channel = strtolower(trim($channel));
         if (!in_array($channel, ['email', 'slack', 'webhook'], true)) {
             throw new ValidationException('Invalid notification channel', ['message_key' => 'validation.channel']);
         }
 
+        $newSecret = $channel === 'webhook' && $secret === '' ? WebhookService::newSecret() : null;
+        if ($channel === 'webhook' && $newSecret === null && !WebhookService::isStrongSecret($secret)) {
+            throw new ValidationException('The secret needs at least ' . WebhookService::MIN_SECRET_LENGTH . ' characters', ['message_key' => 'validation.secret']);
+        }
+
         $this->db->execute(
             'INSERT INTO notifications(project_id, event_type, channel, destination, secret, created_by, created_at, updated_at) '
             . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$projectId, 'scan.completed', $channel, trim($destination), $secret, $createdBy, gmdate('c'), gmdate('c')]
+            [$projectId, 'scan.completed', $channel, trim($destination), $channel === 'webhook' ? ($newSecret ?? $secret) : null, $createdBy, gmdate('c'), gmdate('c')]
         );
 
-        return $this->db->lastInsertId();
+        return ['id' => $this->db->lastInsertId(), 'new_secret' => $newSecret];
+    }
+
+    /**
+     * @return string|null The new secret, or null if there is no such webhook
+     */
+    public function rotateWebhookSecret(int $notificationId): ?string
+    {
+        if ($this->db->fetchOne("SELECT id FROM notifications WHERE id = ? AND channel = 'webhook'", [$notificationId]) === null) {
+            return null;
+        }
+
+        $secret = WebhookService::newSecret();
+        $this->db->execute('UPDATE notifications SET secret = ?, updated_at = ? WHERE id = ?', [$secret, gmdate('c'), $notificationId]);
+
+        return $secret;
+    }
+
+    public function deleteNotification(int $notificationId): bool
+    {
+        if ($this->db->fetchOne('SELECT id FROM notifications WHERE id = ?', [$notificationId]) === null) {
+            return false;
+        }
+
+        return $this->db->execute('DELETE FROM notifications WHERE id = ?', [$notificationId]);
     }
 }
