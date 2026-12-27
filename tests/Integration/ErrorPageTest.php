@@ -10,68 +10,7 @@ return static function (TestRunner $t): void {
         'user' => ['id' => 1, 'email' => 'a@example.com', 'display_name' => 'A', 'locale' => $locale, 'roles' => $roles],
     ];
 
-    /**
-     * @param array<string, mixed> $options method, session, post, csrf, server, sql, env, errorTemplate
-     * @return array{status: int, body: string, log: string}
-     */
-    $request = static function (string $path, array $options = []) use ($root): array {
-        $dir = sys_get_temp_dir() . '/backlink_checker_error_' . uniqid('', true);
-        mkdir($dir . '/templates/partials', 0775, true);
-
-        $appRoot = $root;
-        if (isset($options['errorTemplate'])) {
-            $appRoot = $dir;
-            symlink($root . '/migrations', $dir . '/migrations');
-            symlink($root . '/resources', $dir . '/resources');
-            file_put_contents($dir . '/templates/error.php', $options['errorTemplate']);
-        }
-
-        $env = ($options['env'] ?? []) + [
-            'DB_PATH' => $dir . '/app.sqlite',
-            'LOG_PATH' => $dir . '/app.log',
-            'APP_DEBUG' => 'false',
-            'APP_DEFAULT_LOCALE' => 'en-US',
-            'RATE_LIMIT_LOGIN_PER_15_MIN' => '100',
-            'SECURITY_FORCE_HTTPS' => 'false',
-        ];
-
-        try {
-            $process = proc_open(
-                [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'session.save_path=' . $dir, $root . '/tests/Support/run_request.php'],
-                [['pipe', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']],
-                $pipes,
-                null,
-                $env + getenv()
-            );
-            fwrite($pipes[0], json_encode([
-                'root' => $appRoot,
-                'method' => $options['method'] ?? 'GET',
-                'path' => $path,
-                'session' => $options['session'] ?? [],
-                'post' => $options['post'] ?? [],
-                'csrf' => $options['csrf'] ?? true,
-                'server' => $options['server'] ?? [],
-                'sql' => $options['sql'] ?? [],
-            ], JSON_THROW_ON_ERROR | JSON_FORCE_OBJECT));
-            fclose($pipes[0]);
-            $output = (string) stream_get_contents($pipes[1]);
-            fclose($pipes[1]);
-            proc_close($process);
-
-            $result = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
-            $result['log'] = (string) @file_get_contents($dir . '/app.log');
-
-            return $result;
-        } finally {
-            @unlink($dir . '/migrations');
-            @unlink($dir . '/resources');
-            @unlink($dir . '/templates/error.php');
-            array_map('unlink', array_filter(glob($dir . '/*') ?: [], 'is_file'));
-            @rmdir($dir . '/templates/partials');
-            @rmdir($dir . '/templates');
-            @rmdir($dir);
-        }
-    };
+    $request = require $root . '/tests/Support/isolated_request.php';
 
     // One used attempt in the current 15-minute window, for a limit of 1.
     $exhaustedLimit = static function (): array {
