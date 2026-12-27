@@ -1,6 +1,6 @@
 # Security
 
-## Upgrade notes for the version after 2.2.0
+## Upgrade notes for version 2.2.1
 
 Before the update:
 - An existing installation starts without any change to `.env`. If an account still uses the password from the old `.env.example`, it can no longer sign in. Set a new one with `php bin/user.php passwd <email>`.

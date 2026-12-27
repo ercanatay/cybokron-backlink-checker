@@ -2,35 +2,44 @@
 
 Cybokron Backlink Checker is a modular PHP platform for backlink auditing at team scale. It includes asynchronous scans, RBAC, API access, scheduling, alerts, export pipelines, and 10-language localization (including Turkish).
 
-Version 2.2.0 brings a redesigned web interface: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
+Version 2.2.1 is a security release. The web interface from 2.2.0 stays the same: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
 
-## Unreleased
+## Latest Release (v2.2.1 - 2026-12-27)
 
-Security hardening for outbound requests, accounts, roles, API tokens, schedules, exports, the updater and Docker. Some behavior changes; read the [upgrade notes](docs/SECURITY.md) first.
+This release closes weaknesses in sign-in, outbound requests, permissions, exports and the updater. All installations should update. Some behavior changes, so read the upgrade notes first.
 
-## Latest Release (v2.2.0 - 2026-12-27)
+### Security
 
-### Highlights
-
-- Redesigned web interface for every page: light and dark theme from the system setting, phone and tablet layouts, right-to-left Arabic, and self-hosted fonts. All pages work without JavaScript.
-- Cancelling a scan and applying an update ask for confirmation first. Active result filters appear as removable links.
-- Web errors are shown as an error page in the user's language, and web messages are translated into all 10 locales. API responses are unchanged.
-- Login and guest error pages follow `Accept-Language`, then `APP_DEFAULT_LOCALE`.
+- **Login limit**: a trailing slash (`/login/`) no longer avoids the limit for login attempts.
+- **Outbound requests (SSRF)**: scans, redirects, Slack and webhooks connect only to addresses that were checked before, for IPv4 and IPv6. Ports are limited to 80 and 443 by default, and large responses are cut off.
+- **Webhook test**: `POST /api/v1/webhooks/test` no longer returns the response body of the target.
+- **Default secrets**: the example administrator password is refused, for the first start and for sign-in. Webhooks are not signed with an empty or published secret.
+- **Viewer role**: viewers only read, on the web and in the API, and see only the host of notification addresses.
+- **Accounts and tokens**: account state and roles are read from the database on every request. API tokens and project members can be revoked, and a new password ends all sessions and tokens of the account.
+- **Updater**: installs exactly the release commit that was confirmed, never the tip of the branch.
+- **Exports**: CSV and TXT cells that look like a formula stay text.
+- **Error output**: PHP messages no longer reach the response, where they could also remove the Content Security Policy and other security headers.
+- **Docker and CI**: images contain no `.env` or data, containers do not run as root, the port is only open on the local computer, and the CI workflow has read access only.
 
 ### Fixes
 
-- Fixed two access checks: a saved view needs access to its project, and an export can only be downloaded by members of its project.
-- Fixed settings from `.env.example` that never reached the app (`MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`).
-- Real environment variables now take precedence over `.env`; the test suite no longer touches the development database.
-- CSV/TXT exports are RFC 4180 compliant and free of PHP 8.4 deprecations.
-- Improved detection of `none` robots directives, repeated `X-Robots-Tag` headers, comma-separated `rel` values, and redirects.
-- Webhook retries report the real attempt number and failure reason.
+- One broken schedule no longer stops the schedules after it. New schedules are checked when they are added, and a schedule is paused after five failures in a row.
+- Scans have a time limit, and each project has a limit for unfinished scans. Jobs of a stopped worker are taken back.
+- A scan that is cancelled during its last target stays cancelled.
+- Processes that start at the same time no longer apply a migration twice.
 
 ### Upgrade Notes
 
-- The document root must be `public/`, because styles and fonts are served from `public/assets/`.
-- Added `public/.htaccess` for Apache deployments.
-- The regression suite (`php tests/run.php`, 123 tests) passes on PHP 8.4.
+- **API clients**: `POST /api/v1/auth/login` now needs `scopes`. New tokens expire after 90 days (`API_TOKEN_TTL_DAYS`); existing tokens keep their old lifetime.
+- **New endpoints**: `POST /auth/logout`, `GET /tokens`, `POST /tokens/{tokenId}/revoke` and `POST /projects/{projectId}/members/remove`, all below `/api/v1`.
+- **Viewers** get `403` when they start or cancel a scan or add a schedule.
+- **Updater**: choose "Check now" before the next "Apply update". Without a check by this version, nothing is installed.
+- **Database and worker**: migration `002_session_version.sql` runs by itself. Restart the worker after the update.
+- **Suggested `.env` settings**: a random `WEBHOOK_SIGNING_SECRET`, `COOKIE_SECURE=true` if the site uses HTTPS, and `OUTBOUND_ALLOWED_PORTS` if scans or webhooks use other ports than 80 and 443.
+- **Docker**: run `docker compose up --build -d` and change the owner of existing volumes once, as described in [Deployment](docs/DEPLOYMENT.md).
+- The regression suite (`php tests/run.php`, 178 tests) passes on PHP 8.4.
+
+All details: [Security](docs/SECURITY.md).
 
 ## Screenshots
 
@@ -57,6 +66,30 @@ The dark theme follows the system setting.
 | Dashboard | Scan results |
 | :---: | :---: |
 | <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> | <img src="docs/screenshots/mobile-scan.png" alt="Scan details on a phone" width="260"> |
+
+## Previous Release (v2.2.0 - 2026-12-27)
+
+### Highlights
+
+- Redesigned web interface for every page: light and dark theme from the system setting, phone and tablet layouts, right-to-left Arabic, and self-hosted fonts. All pages work without JavaScript.
+- Cancelling a scan and applying an update ask for confirmation first. Active result filters appear as removable links.
+- Web errors are shown as an error page in the user's language, and web messages are translated into all 10 locales. API responses are unchanged.
+- Login and guest error pages follow `Accept-Language`, then `APP_DEFAULT_LOCALE`.
+
+### Fixes
+
+- Fixed two access checks: a saved view needs access to its project, and an export can only be downloaded by members of its project.
+- Fixed settings from `.env.example` that never reached the app (`MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`).
+- Real environment variables now take precedence over `.env`; the test suite no longer touches the development database.
+- CSV/TXT exports are RFC 4180 compliant and free of PHP 8.4 deprecations.
+- Improved detection of `none` robots directives, repeated `X-Robots-Tag` headers, comma-separated `rel` values, and redirects.
+- Webhook retries report the real attempt number and failure reason.
+
+### Upgrade Notes
+
+- The document root must be `public/`, because styles and fonts are served from `public/assets/`.
+- Added `public/.htaccess` for Apache deployments.
+- The regression suite (`php tests/run.php`, 123 tests) passes on PHP 8.4.
 
 ## Previous Release (v2.1.7 - 2026-02-12)
 
