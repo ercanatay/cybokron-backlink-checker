@@ -94,7 +94,8 @@ final class ExportService
         }
 
         $headers = ['Source URL', 'Source Domain', 'Final URL', 'HTTP Status', 'Meta Noindex', 'X-Robots Noindex', 'Backlink', 'Link Type', 'Anchor Text', 'DA', 'PA', 'Error'];
-        fputcsv($fh, $headers, $delimiter);
+        // An empty escape character gives RFC 4180 output; PHP's legacy "\\" default breaks fields containing \".
+        fputcsv($fh, $headers, $delimiter, '"', '');
 
         foreach ($rows as $row) {
             fputcsv($fh, [
@@ -110,7 +111,7 @@ final class ExportService
                 $row['domain_authority'] ?? '',
                 $row['page_authority'] ?? '',
                 $row['error_message'] ?? '',
-            ], $delimiter);
+            ], $delimiter, '"', '');
         }
 
         fclose($fh);
