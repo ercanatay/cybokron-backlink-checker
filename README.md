@@ -2,29 +2,65 @@
 
 Cybokron Backlink Checker is a modular PHP platform for backlink auditing at team scale. It includes asynchronous scans, RBAC, API access, scheduling, alerts, export pipelines, and 10-language localization (including Turkish).
 
-## Unreleased
+Version 2.2.0 brings a redesigned web interface: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
+
+## Latest Release (v2.2.0 - 2026-12-27)
+
+### Highlights
 
 - Redesigned web interface for every page: light and dark theme from the system setting, phone and tablet layouts, right-to-left Arabic, and self-hosted fonts. All pages work without JavaScript.
 - Cancelling a scan and applying an update ask for confirmation first. Active result filters appear as removable links.
 - Web errors are shown as an error page in the user's language, and web messages are translated into all 10 locales. API responses are unchanged.
+- Login and guest error pages follow `Accept-Language`, then `APP_DEFAULT_LOCALE`.
+
+### Fixes
+
 - Fixed two access checks: a saved view needs access to its project, and an export can only be downloaded by members of its project.
-- The document root must be `public/`, because styles and fonts are served from `public/assets/`.
 - Fixed settings from `.env.example` that never reached the app (`MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`).
 - Real environment variables now take precedence over `.env`; the test suite no longer touches the development database.
-- Login and guest error pages follow `Accept-Language`, then `APP_DEFAULT_LOCALE`.
 - CSV/TXT exports are RFC 4180 compliant and free of PHP 8.4 deprecations.
 - Improved detection of `none` robots directives, repeated `X-Robots-Tag` headers, comma-separated `rel` values, and redirects.
 - Webhook retries report the real attempt number and failure reason.
-- Added `public/.htaccess` for Apache deployments.
-- Regression suite (`php tests/run.php`) passes on PHP 8.4.
 
-## Latest Release (v2.1.7 - 2026-02-12)
+### Upgrade Notes
+
+- The document root must be `public/`, because styles and fonts are served from `public/assets/`.
+- Added `public/.htaccess` for Apache deployments.
+- The regression suite (`php tests/run.php`, 123 tests) passes on PHP 8.4.
+
+## Screenshots
+
+All screenshots use demo data.
+
+| Login | Dashboard |
+| --- | --- |
+| ![Login page](docs/screenshots/login.png) | ![Dashboard with projects and latest scans](docs/screenshots/dashboard.png) |
+| Sign in to the workspace | Projects, roles, and latest scans |
+
+| Project | Scan results |
+| --- | --- |
+| ![Project page with scan form and scan history](docs/screenshots/project.png) | ![Scan details with summary, trend, and results](docs/screenshots/scan.png) |
+| Queue scans, review history and schedules | Summary, trend, filters, exports, and results |
+
+### Dark Theme
+
+![Scan details in the dark theme](docs/screenshots/scan-dark.png)
+
+The dark theme follows the system setting.
+
+### Mobile
+
+| Dashboard | Scan results |
+| :---: | :---: |
+| <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> | <img src="docs/screenshots/mobile-scan.png" alt="Scan details on a phone" width="260"> |
+
+## Previous Release (v2.1.7 - 2026-02-12)
 
 - Renamed product branding to **Cybokron Backlink Checker** across defaults, localization catalogs, architecture docs, and notification subjects.
 - Updated updater test fixtures to the renamed GitHub repository: `https://github.com/ercanatay/cybokron-backlink-checker`.
 - Aligned package metadata and default crawler user-agent with the new brand identity.
 
-## Release Snapshot (2026-02-12)
+### Release Snapshot (2026-02-12)
 
 - This is a branding and repository-rename release; core scan/updater behavior is unchanged.
 
