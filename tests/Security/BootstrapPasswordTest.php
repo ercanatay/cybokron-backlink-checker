@@ -55,16 +55,24 @@ return static function (TestRunner $t): void {
     });
 
     $t->test('no example secret is built into the configuration', static function () use ($t, $root): void {
+        // The shell can define these too, and Config reads all three places.
+        $keys = ['BOOTSTRAP_ADMIN_EMAIL', 'BOOTSTRAP_ADMIN_PASSWORD', 'WEBHOOK_SIGNING_SECRET'];
         $env = $_ENV;
-        $old = getenv('BOOTSTRAP_ADMIN_PASSWORD');
+        $server = $_SERVER;
+        $process = array_map(static fn (string $key): string|false => getenv($key), array_combine($keys, $keys));
         try {
-            unset($_ENV['BOOTSTRAP_ADMIN_PASSWORD'], $_ENV['WEBHOOK_SIGNING_SECRET']);
-            putenv('BOOTSTRAP_ADMIN_PASSWORD');
+            foreach ($keys as $key) {
+                unset($_ENV[$key], $_SERVER[$key]);
+                putenv($key);
+            }
             $config = Config::build('/tmp');
             $t->assertSame(['', ''], [$config->string('BOOTSTRAP_ADMIN_PASSWORD'), $config->string('WEBHOOK_SIGNING_SECRET')]);
         } finally {
             $_ENV = $env;
-            putenv('BOOTSTRAP_ADMIN_PASSWORD=' . $old);
+            $_SERVER = $server;
+            foreach ($process as $key => $value) {
+                putenv($value === false ? $key : $key . '=' . $value);
+            }
         }
         $example = (string) file_get_contents($root . '/.env.example');
         $t->assertTrue(preg_match('/^(BOOTSTRAP_ADMIN_PASSWORD|WEBHOOK_SIGNING_SECRET)=.+$/m', $example) === 0, '.env.example has no usable secret');
