@@ -62,8 +62,12 @@ body{margin:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .break{overflow-wrap:anywhere}
 .app p{text-wrap:pretty}
-.skip{position:absolute;inset-block-start:-80px;inset-inline-start:12px;z-index:20;background:var(--surface);color:var(--strong)!important;padding:10px 16px;border-radius:var(--r-m);font-weight:600}
+.skip{position:absolute;inset-block-start:-80px;inset-inline-start:12px;z-index:20;background:var(--surface);color:var(--strong)!important;padding:11px 16px;border-radius:var(--r-m);font-weight:600}
 .skip:focus,.skip.is-shown{inset-block-start:12px;outline:2px solid var(--cyan);outline-offset:3px}
+
+/* Links that look smaller than 44px take touches in a 44px area around them. The layout does not change. */
+.app :is(.crumbs a,.mainnav a,.tbl a,.facts a,.chip){position:relative}
+.app :is(.crumbs a,.mainnav a,.tbl a,.facts a,.chip)::after{content:"";position:absolute;inset-inline-start:0;top:50%;width:max(100%,44px);height:max(100%,44px);transform:translateY(-50%)}
 
 /* Top bar */
 .topbar{background:var(--ink);color:var(--on-ink);border-block-end:1px solid var(--ink-edge)}
@@ -218,6 +222,8 @@ fieldset[disabled] label{color:var(--muted)}
   .results td.lead a{font-size:16px;font-weight:600;min-height:44px}
   .results td.lead::before{display:none}
   .results td.none{display:none}
+  /* The scroll box cuts everything above the first row. */
+  .results tbody tr:first-child td.lead a::after{top:-4px;transform:none}
 }
 
 /* The icon keeps its place after the last word and never wraps alone. */
