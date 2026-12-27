@@ -41,6 +41,19 @@ This release closes weaknesses in sign-in, outbound requests, permissions, expor
 
 All details: [Security](docs/SECURITY.md).
 
+## Unreleased
+
+Security changes after 2.2.1. Read the [upgrade notes](docs/SECURITY.md#upgrade-notes-for-the-version-after-221) before the update.
+
+- **Reverse proxy**: `TRUSTED_PROXIES`, `APP_ALLOWED_HOSTS` and HSTS. The HTTPS redirect uses the host of `APP_URL`.
+- **Webhooks**: each one has its own secret, and `X-Backlink-Signature-V2` protects against repeated requests. `php bin/notification.php` lists and rotates secrets.
+- **Content Security Policy** without `'unsafe-inline'`.
+- **Permissions**: viewers cannot create projects or test webhooks. Scans of other projects look like missing ones.
+- **Login** is limited per account, and the audit log covers failed logins, settings, exports, API writes and command line tools.
+- **Data**: the cleanup uses the days from the dashboard and also deletes old exports and backups. Data files are closed to other accounts of the server.
+- **Updater**: checked database backup and a rollback that works while the site is in use.
+- `APP_KEY` is not used by any version and can be deleted from `.env`.
+
 ## Screenshots
 
 All screenshots use demo data.
@@ -213,6 +226,8 @@ index.php              # legacy compatibility shim
 
 ## Quick Start (Local)
 
+Needs PHP 8.2+ with the extensions `pdo_sqlite`, `curl`, `dom`, `intl` and `zip`.
+
 1. Copy environment file:
 
 ```bash
@@ -222,7 +237,6 @@ cp .env.example .env
 2. Edit `.env`:
 - `BOOTSTRAP_ADMIN_EMAIL`
 - `BOOTSTRAP_ADMIN_PASSWORD` (required, at least 12 characters)
-- `WEBHOOK_SIGNING_SECRET` (random value) if webhooks are used
 - `MOZ_ACCESS_ID`
 - `MOZ_SECRET_KEY`
 - Slack settings if used
@@ -271,7 +285,7 @@ Services:
 
 1. Upload all files.
 2. Point document root to `public/`.
-3. Ensure PHP extensions: `pdo_sqlite`, `curl`, `dom`, `intl`.
+3. Ensure PHP 8.2+ with extensions: `pdo_sqlite`, `curl`, `dom`, `intl`, `zip` (for XLSX exports).
 4. Create `.env` from `.env.example`.
 5. Run `php bin/migrate.php` once.
 6. Add cron jobs:
@@ -288,8 +302,9 @@ Services:
 - Accounts, passwords and tokens are managed with `php bin/user.php`.
 - Roles:
   - `admin`: full control
-  - `editor`: scan + schedule + notification management
+  - `editor`: scan + schedule + notification management, new projects
   - `viewer`: read-only project/scan access
+- The same roles exist for every project. Whoever creates a project is its `admin` and manages its members.
 
 ## API v1
 
@@ -323,6 +338,7 @@ php bin/worker.php
 php bin/scheduler.php
 php bin/cleanup.php
 php bin/schedule.php list
+php bin/notification.php list
 php bin/user.php list
 php bin/updater.php status
 php bin/updater.php check
@@ -339,8 +355,8 @@ php bin/updater.php apply
   - dirty repository guard (apply is blocked)
   - only the confirmed release commit is installed, never the tip of the branch
   - optional check of signed tags (`UPDATER_REQUIRE_SIGNED_TAGS`)
-  - SQLite backup before apply (`storage/updater/backups`)
-  - rollback to previous commit + DB backup restore on failure
+  - checked SQLite backup before apply (`storage/updater/backups`); without one, nothing is changed
+  - rollback to previous commit on failure, and of the database if a migration has changed it
 - Dashboard controls:
   - `POST /settings/updater/check`
   - `POST /settings/updater/apply`
@@ -360,8 +376,8 @@ Per-scan exports are generated on demand and persisted in `storage/exports`:
 - CSRF tokens for state-changing forms
 - API scopes, expiry and revocation + token hashing (`sha256`)
 - Outbound requests only to checked public addresses (SSRF protection)
-- Rate limiting in SQLite for login/API paths
-- Strict security headers and CSP
+- Rate limiting in SQLite for login/API paths, and per account
+- Strict security headers, CSP without inline code, HSTS on HTTPS
 - Audit logging for sensitive actions
 
 See `/docs/SECURITY.md`.
@@ -383,7 +399,7 @@ php tests/run.php
 
 CI pipeline:
 - `.github/workflows/ci.yml`
-- Lint + automated tests on push/pull request
+- Lint + automated tests + Docker build on push/pull request
 
 ## Key Environment Variables
 
@@ -391,13 +407,14 @@ Variables already defined in the process environment take precedence over `.env`
 
 - `APP_ENV`, `APP_DEBUG`, `APP_URL`
 - `DB_PATH`
-- `SESSION_*`, `COOKIE_*`, `SECURITY_FORCE_HTTPS`
-- `RATE_LIMIT_LOGIN_PER_15_MIN`, `RATE_LIMIT_API_PER_MIN`
+- `SESSION_*`, `COOKIE_*`, `SECURITY_FORCE_HTTPS`, `SECURITY_HSTS_SECONDS`
+- `APP_TRUST_PROXY_HEADERS`, `TRUSTED_PROXIES`, `APP_ALLOWED_HOSTS`
+- `RATE_LIMIT_LOGIN_PER_15_MIN`, `RATE_LIMIT_LOGIN_ACCOUNT_PER_15_MIN`, `RATE_LIMIT_API_PER_MIN`
 - `MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `MOZ_API_ENDPOINT`
 - `SCAN_*`, `QUEUE_*`, `OUTBOUND_ALLOWED_PORTS`
 - `API_TOKEN_TTL_DAYS`, `UPDATER_REQUIRE_SIGNED_TAGS`
-- `RETENTION_DAYS`
-- `WEBHOOK_SIGNING_SECRET`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`
+- `RETENTION_DAYS` (until a value is saved on the dashboard)
+- `WEBHOOK_SIGNING_SECRET` (deprecated, only for older webhooks without a secret), `SLACK_WEBHOOK_URL`, `SMTP_FROM`
 - `TELEMETRY_ENABLED`
 - `BOOTSTRAP_ADMIN_*`
 
