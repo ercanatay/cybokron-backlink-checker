@@ -21,6 +21,7 @@ use BacklinkChecker\Services\ScanService;
 use BacklinkChecker\Services\ScheduleService;
 use BacklinkChecker\Services\SettingsService;
 use BacklinkChecker\Services\UpdaterService;
+use BacklinkChecker\Support\ViewFormatter;
 use BacklinkChecker\Support\ViewRenderer;
 
 final class WebController
@@ -547,6 +548,22 @@ final class WebController
         return Response::redirect('/dashboard');
     }
 
+    /**
+     * Error card. The title follows the status unless $title is given; $reference is the correlation id for support.
+     */
+    public function renderError(int $status, string $message, ?string $title = null, ?string $reference = null): string
+    {
+        return $this->render('error', [
+            'status' => $status,
+            'title' => $title ?? $this->t('errors.title_' . $status),
+            'message' => $message,
+            'reference' => $reference,
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
     private function render(string $view, array $data = []): string
     {
         $user = $this->session->user();
@@ -555,6 +572,9 @@ final class WebController
 
         return $this->views->render($view, array_merge($data, [
             't' => fn(string $key, array $params = []): string => $this->translator->trans($key, $params, $locale),
+            'e' => ViewFormatter::escape(...),
+            'format' => new ViewFormatter($locale),
+            'partial' => fn(string $name, array $params = []): string => $this->render('partials/' . $name, $params),
             'csrfToken' => $this->csrf->token(),
             'user' => $user,
             'locale' => $locale,
@@ -562,22 +582,6 @@ final class WebController
             'isRtl' => $isRtl,
             'newToken' => $_SESSION['new_token'] ?? null,
         ]));
-    }
-
-    private function renderError(int $status, string $message): string
-    {
-        $locale = $this->session->locale();
-
-        return $this->views->render('error', [
-            'status' => $status,
-            'message' => $message,
-            'csrfToken' => $this->csrf->token(),
-            'user' => $this->session->user(),
-            'locale' => $locale,
-            'supportedLocales' => $this->translator->supported(),
-            'isRtl' => $this->translator->isRtl($locale),
-            't' => fn(string $key, array $params = []): string => $this->translator->trans($key, $params, $locale),
-        ]);
     }
 
     /**

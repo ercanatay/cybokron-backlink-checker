@@ -2,37 +2,36 @@
   (() => {
     const appendLoadingSuffix = (label) => /\.\.\.$/.test(label) ? label : `${label}...`;
 
-    const setLoadingState = (form) => {
-      const submitter = form.__lastSubmitter && form.contains(form.__lastSubmitter)
-        ? form.__lastSubmitter
-        : form.querySelector('button[type="submit"], input[type="submit"]');
-      if (!submitter) {
-        return;
-      }
-
+    const setLoadingState = (submitter) => {
       submitter.disabled = true;
       submitter.setAttribute('aria-disabled', 'true');
-      submitter.style.opacity = '0.7';
-      submitter.style.cursor = 'wait';
 
-      if (submitter.tagName === 'BUTTON') {
-        submitter.textContent = appendLoadingSuffix((submitter.textContent || '').trim());
+      if (submitter.tagName !== 'BUTTON') {
+        submitter.value = appendLoadingSuffix((submitter.value || '').trim());
         return;
       }
 
-      submitter.value = appendLoadingSuffix((submitter.value || '').trim());
+      // Only the label changes: replacing the button text would delete its icon.
+      const label = submitter.querySelector('[data-label]') || submitter;
+      if (label.childElementCount === 0) {
+        label.textContent = appendLoadingSuffix((label.textContent || '').trim());
+      }
+
+      if (!submitter.classList.contains('btn')) {
+        submitter.style.opacity = '0.7';
+        submitter.style.cursor = 'wait';
+      } else if (!submitter.querySelector('svg')) {
+        const spinner = document.createElement('span');
+        spinner.className = 'spin';
+        spinner.setAttribute('aria-hidden', 'true');
+        submitter.prepend(spinner);
+      }
     };
 
-    document.addEventListener('click', (event) => {
-      const submitter = event.target.closest('button[type="submit"], input[type="submit"]');
-      if (submitter && submitter.form) {
-        submitter.form.__lastSubmitter = submitter;
-      }
-    });
-
+    // Bubble phase, so that a listener on the form can still cancel the submission.
     document.addEventListener('submit', (event) => {
       const form = event.target;
-      if (!(form instanceof HTMLFormElement)) {
+      if (event.defaultPrevented || !(form instanceof HTMLFormElement)) {
         return;
       }
 
@@ -46,13 +45,34 @@
         return;
       }
 
-      if (event.defaultPrevented) {
+      form.dataset.submitting = 'true';
+      form.setAttribute('aria-busy', 'true');
+
+      // The submitter can be outside the form, for example in a confirmation dialog.
+      const submitter = event.submitter && event.submitter.form === form
+        ? event.submitter
+        : form.querySelector('button[type="submit"], input[type="submit"]');
+      if (submitter) {
+        setLoadingState(submitter);
+      }
+    });
+
+    // Confirmation opens on click, before any submit event, so the form is not locked while the dialog is open.
+    document.addEventListener('click', (event) => {
+      const opener = event.target.closest('[data-confirm]');
+      if (opener) {
+        const dialog = document.getElementById(opener.dataset.confirm);
+        if (dialog && typeof dialog.showModal === 'function') {
+          event.preventDefault();
+          dialog.showModal();
+        }
         return;
       }
 
-      form.dataset.submitting = 'true';
-      form.setAttribute('aria-busy', 'true');
-      setLoadingState(form);
-    }, true);
+      const closer = event.target.closest('[data-dialog-close]');
+      if (closer) {
+        closer.closest('dialog').close();
+      }
+    });
   })();
 </script>
