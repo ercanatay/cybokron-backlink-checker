@@ -1,198 +1,368 @@
-<!doctype html>
-<html lang="<?= htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') ?>" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title><?= htmlspecialchars($project['name'], ENT_QUOTES, 'UTF-8') ?> - <?= htmlspecialchars($t('app.name'), ENT_QUOTES, 'UTF-8') ?></title>
-  <style>
-    :root { --bg:#f8fafc; --panel:#fff; --text:#111827; --muted:#4b5563; --accent:#1d4ed8; --border:#d1d5db; --ok:#166534; --danger:#b91c1c; }
-    * { box-sizing:border-box; }
-    body { margin:0; font-family:"IBM Plex Sans","Segoe UI",sans-serif; color:var(--text); background:linear-gradient(160deg,#eff6ff 0%,#f8fafc 70%); }
-    .skip-link { position:absolute; left:-9999px; }
-    .skip-link:focus { left:12px; top:12px; background:#111827; color:#fff; padding:8px; }
-    header { padding:18px 22px; border-bottom:1px solid var(--border); background:#fff; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
-    main { max-width:1200px; margin:0 auto; padding:20px; display:grid; gap:16px; }
-    .panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; }
-    .grid { display:grid; grid-template-columns:1.2fr .8fr; gap:16px; }
-    .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-    table { width:100%; border-collapse:collapse; }
-    th,td { border-bottom:1px solid #e5e7eb; text-align:left; padding:9px; }
-    input, textarea, select, button { width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--border); font:inherit; }
-    textarea { min-height:120px; }
-    button { border:none; cursor:pointer; background:var(--accent); color:#fff; font-weight:600; }
-    .flash.success { color:var(--ok); }
-    .flash.error { color:var(--danger); }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .tabs { display:flex; gap:8px; flex-wrap:wrap; }
-    .tabs a { text-decoration:none; border:1px solid var(--border); padding:6px 10px; border-radius:999px; color:#111827; }
-    @media (max-width: 920px) { .grid { grid-template-columns:1fr; } .row { grid-template-columns:1fr; } }
-  </style>
-</head>
-<body>
-<a href="#main" class="skip-link"><?= htmlspecialchars($t('a11y.skip_to_content'), ENT_QUOTES, 'UTF-8') ?></a>
-<header>
-  <div>
-    <strong><?= htmlspecialchars($project['name'], ENT_QUOTES, 'UTF-8') ?></strong>
-    <div class="mono"><?= htmlspecialchars($project['root_domain'], ENT_QUOTES, 'UTF-8') ?></div>
+<?php
+
+use BacklinkChecker\Support\ResultFilters;
+
+/**
+ * @var array<string, mixed> $project
+ * @var array<int, array<string, mixed>> $scans
+ * @var array<int, array<string, mixed>> $members
+ * @var array<int, array<string, mixed>> $notifications
+ * @var array<int, array<string, mixed>> $savedViews Views of the signed-in user
+ * @var array<int, array<string, mixed>> $schedules
+ * @var bool $canEdit May queue scans and add notifications
+ * @var bool $canManageMembers
+ * @var array{type: string, message: string}|null $flash
+ * @var string|null $errorField Id of the field that caused the error in $flash
+ */
+$path = '/projects/' . (int) $project['id'];
+$invalid = static fn (string $id): string => $errorField === $id ? ' aria-invalid="true"' : '';
+$csrf = '<input type="hidden" name="_csrf" value="' . $e($csrfToken) . '">';
+$locked = static fn (string $reason): string => $partial('flash', ['type' => 'warn', 'icon' => 'lock', 'role' => 'note', 'message' => $t($reason)]);
+$disabled = static fn (bool $allowed): string => $allowed ? '' : ' disabled';
+$filterTags = static function (string $json) use ($t): array {
+    $filters = json_decode($json, true);
+
+    return ResultFilters::active(is_array($filters) ? $filters : [])
+        ?: ['sort' => ['label' => 'scan.sort', 'text' => ResultFilters::SORTS[ResultFilters::DEFAULT_SORT], 'value' => ResultFilters::DEFAULT_SORT]];
+};
+?>
+<?= $partial('head', ['title' => $project['name']]) ?>
+<body class="app">
+<?= $partial('skip_link') ?>
+<?= $partial('topbar') ?>
+<main id="main" class="wrap">
+  <div class="pagehead">
+    <div>
+      <?= $partial('crumbs', ['items' => [['label' => $project['name'], 'href' => $path]]]) ?>
+      <h1 class="break"><bdi><?= $e($project['name']) ?></bdi></h1>
+      <p class="sub"><span class="mono break" dir="ltr"><?= $format->breakable($project['root_domain']) ?></span></p>
+    </div>
+    <nav class="secnav" aria-label="<?= $e($t('nav.on_this_page')) ?>">
+      <a href="#schedules"><?= $e($t('nav.schedules')) ?></a>
+      <a href="#saved-views"><?= $e($t('project.saved_views')) ?></a>
+      <a href="#notifications"><?= $e($t('project.notifications')) ?></a>
+      <a href="#members"><?= $e($t('project.members')) ?></a>
+    </nav>
   </div>
-  <nav class="tabs" aria-label="Breadcrumb">
-    <a href="/dashboard"><?= htmlspecialchars($t('nav.dashboard'), ENT_QUOTES, 'UTF-8') ?></a>
-    <a href="/projects/<?= (int) $project['id'] ?>"><?= htmlspecialchars($t('nav.projects'), ENT_QUOTES, 'UTF-8') ?></a>
-  </nav>
-</header>
-<main id="main">
-  <?php if (!empty($flash)): ?>
-    <div class="flash <?= htmlspecialchars($flash['type'], ENT_QUOTES, 'UTF-8') ?>" role="status"><?= htmlspecialchars($flash['message'], ENT_QUOTES, 'UTF-8') ?></div>
+
+  <?php if ($flash !== null): ?>
+    <?= $partial('flash', $flash) ?>
   <?php endif; ?>
 
-  <section class="grid">
-    <article class="panel">
-      <h2><?= htmlspecialchars($t('scan.new_title'), ENT_QUOTES, 'UTF-8') ?></h2>
-      <form method="post" action="/projects/<?= (int) $project['id'] ?>/scans">
-        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <div class="row">
-          <div>
-            <label><?= htmlspecialchars($t('project.root_domain'), ENT_QUOTES, 'UTF-8') ?></label>
-            <input type="text" name="root_domain" value="<?= htmlspecialchars($project['root_domain'], ENT_QUOTES, 'UTF-8') ?>" required>
+  <div class="lead-pair">
+    <section class="panel pad" id="scan">
+      <div class="panel-h"><h2><?= $e($t('scan.new_title')) ?></h2></div>
+      <form method="post" action="<?= $path ?>/scans">
+        <?= $csrf ?>
+        <fieldset<?= $disabled($canEdit) ?>>
+          <?= $canEdit ? '' : $locked('project.scan_locked') ?>
+          <div class="f">
+            <label for="scan-root-domain"><?= $e($t('project.root_domain')) ?></label>
+            <input id="scan-root-domain" class="m" type="text" name="root_domain" value="<?= $e($project['root_domain']) ?>" required dir="ltr"<?= $invalid('scan-root-domain') ?>>
           </div>
-          <div>
-            <label><?= htmlspecialchars($t('scan.provider'), ENT_QUOTES, 'UTF-8') ?></label>
-            <select name="provider"><option value="moz">Moz</option></select>
+          <div class="f">
+            <label for="scan-provider"><?= $e($t('scan.provider')) ?></label>
+            <select id="scan-provider" name="provider"><option value="moz" selected>Moz</option></select>
           </div>
-        </div>
-        <label><?= htmlspecialchars($t('scan.urls'), ENT_QUOTES, 'UTF-8') ?></label>
-        <textarea name="urls" required></textarea>
-        <button type="submit"><?= htmlspecialchars($t('scan.submit'), ENT_QUOTES, 'UTF-8') ?></button>
+          <div class="f">
+            <label for="scan-urls"><?= $e($t('scan.urls')) ?></label>
+            <textarea id="scan-urls" class="m" name="urls" rows="7" required dir="ltr" spellcheck="false" aria-describedby="scan-urls-hint"<?= $invalid('scan-urls') ?>></textarea>
+            <p class="hint" id="scan-urls-hint"><?= $e($t('scan.urls_hint')) ?></p>
+          </div>
+          <div class="actions"><button type="submit" class="btn"<?= $disabled($canEdit) ?>><?= $e($t('scan.submit')) ?></button></div>
+        </fieldset>
       </form>
-    </article>
+    </section>
 
-    <aside class="panel">
-      <h2><?= htmlspecialchars($t('project.members'), ENT_QUOTES, 'UTF-8') ?></h2>
-      <table>
-        <thead><tr><th>Email</th><th>Role</th></tr></thead>
-        <tbody>
-          <?php foreach ($members as $member): ?>
-            <tr><td><?= htmlspecialchars($member['email'], ENT_QUOTES, 'UTF-8') ?></td><td><?= htmlspecialchars($member['role'], ENT_QUOTES, 'UTF-8') ?></td></tr>
-          <?php endforeach; ?>
-        </tbody>
-      </table>
-      <form method="post" action="/projects/<?= (int) $project['id'] ?>/members">
-        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <label>Email</label>
-        <input type="email" name="email" required>
-        <label>Role</label>
-        <select name="role"><option value="viewer">viewer</option><option value="editor">editor</option><option value="admin">admin</option></select>
-        <button type="submit"><?= htmlspecialchars($t('common.submit'), ENT_QUOTES, 'UTF-8') ?></button>
-      </form>
-    </aside>
-  </section>
-
-  <section class="grid">
-    <article class="panel">
-      <h2><?= htmlspecialchars($t('nav.schedules'), ENT_QUOTES, 'UTF-8') ?></h2>
-      <table>
-        <thead><tr><th><?= htmlspecialchars($t('schedule.name'), ENT_QUOTES, 'UTF-8') ?></th><th><?= htmlspecialchars($t('schedule.rrule'), ENT_QUOTES, 'UTF-8') ?></th><th><?= htmlspecialchars($t('schedule.next_run'), ENT_QUOTES, 'UTF-8') ?></th></tr></thead>
-        <tbody>
-          <?php foreach ($schedules as $schedule): ?>
-            <tr>
-              <td><?= htmlspecialchars($schedule['name'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td class="mono"><?= htmlspecialchars($schedule['rrule'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars((string) $schedule['next_run_at'], ENT_QUOTES, 'UTF-8') ?></td>
-            </tr>
-          <?php endforeach; ?>
-        </tbody>
-      </table>
-      <form method="post" action="/projects/<?= (int) $project['id'] ?>/schedules">
-        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <div class="row">
-          <div><label><?= htmlspecialchars($t('schedule.name'), ENT_QUOTES, 'UTF-8') ?></label><input type="text" name="name" required></div>
-          <div><label><?= htmlspecialchars($t('schedule.timezone'), ENT_QUOTES, 'UTF-8') ?></label><input type="text" name="timezone" value="UTC"></div>
-        </div>
-        <label><?= htmlspecialchars($t('schedule.rrule'), ENT_QUOTES, 'UTF-8') ?></label>
-        <input type="text" name="rrule" value="FREQ=HOURLY;INTERVAL=24" required>
-        <label><?= htmlspecialchars($t('project.root_domain'), ENT_QUOTES, 'UTF-8') ?></label>
-        <input type="text" name="root_domain" value="<?= htmlspecialchars($project['root_domain'], ENT_QUOTES, 'UTF-8') ?>" required>
-        <label><?= htmlspecialchars($t('scan.urls'), ENT_QUOTES, 'UTF-8') ?></label>
-        <textarea name="targets" required></textarea>
-        <button type="submit"><?= htmlspecialchars($t('schedule.create'), ENT_QUOTES, 'UTF-8') ?></button>
-      </form>
-    </article>
-
-    <aside class="panel">
-      <h2><?= htmlspecialchars($t('project.notifications'), ENT_QUOTES, 'UTF-8') ?></h2>
-      <table>
-        <thead><tr><th><?= htmlspecialchars($t('notification.channel'), ENT_QUOTES, 'UTF-8') ?></th><th><?= htmlspecialchars($t('notification.destination'), ENT_QUOTES, 'UTF-8') ?></th></tr></thead>
-        <tbody>
-          <?php foreach ($notifications as $notification): ?>
-            <tr><td><?= htmlspecialchars($notification['channel'], ENT_QUOTES, 'UTF-8') ?></td><td class="mono"><?= htmlspecialchars($notification['destination'], ENT_QUOTES, 'UTF-8') ?></td></tr>
-          <?php endforeach; ?>
-        </tbody>
-      </table>
-      <form method="post" action="/projects/<?= (int) $project['id'] ?>/notifications">
-        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <label><?= htmlspecialchars($t('notification.channel'), ENT_QUOTES, 'UTF-8') ?></label>
-        <select name="channel"><option value="email">email</option><option value="slack">slack</option><option value="webhook">webhook</option></select>
-        <label><?= htmlspecialchars($t('notification.destination'), ENT_QUOTES, 'UTF-8') ?></label>
-        <input type="text" name="destination" required>
-        <label>Secret (optional)</label>
-        <input type="password" name="secret" autocomplete="off">
-        <button type="submit"><?= htmlspecialchars($t('notification.add'), ENT_QUOTES, 'UTF-8') ?></button>
-      </form>
-    </aside>
-  </section>
-
-  <section class="panel">
-    <h2><?= htmlspecialchars($t('project.saved_views'), ENT_QUOTES, 'UTF-8') ?></h2>
-    <?php if (empty($savedViews)): ?>
-      <p>No saved views yet.</p>
-    <?php else: ?>
-      <table>
-        <thead><tr><th>Name</th><th>Filters</th></tr></thead>
-        <tbody>
-          <?php foreach ($savedViews as $view): ?>
-            <tr><td><?= htmlspecialchars($view['name'], ENT_QUOTES, 'UTF-8') ?></td><td class="mono"><?= htmlspecialchars($view['filters_json'], ENT_QUOTES, 'UTF-8') ?></td></tr>
-          <?php endforeach; ?>
-        </tbody>
-      </table>
-    <?php endif; ?>
-    <form method="post" action="/projects/<?= (int) $project['id'] ?>/saved-views">
-      <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-      <div class="row">
-        <div><label>Name</label><input type="text" name="name" required></div>
-        <div><label><?= htmlspecialchars($t('scan.sort'), ENT_QUOTES, 'UTF-8') ?></label><select name="sort"><option value="id_desc">Newest</option><option value="da_desc">DA desc</option></select></div>
+    <section class="panel pad" id="scans">
+      <div class="panel-h">
+        <h2><?= $e($t('dashboard.latest_scans')) ?></h2>
+        <?php if ($scans !== []): ?>
+          <p class="muted small"><?= $e($t('project.scans_scope')) ?></p>
+        <?php endif; ?>
       </div>
-      <div class="row">
-        <div><label><?= htmlspecialchars($t('scan.filter_status'), ENT_QUOTES, 'UTF-8') ?></label><input type="text" name="status"></div>
-        <div><label><?= htmlspecialchars($t('scan.filter_link_type'), ENT_QUOTES, 'UTF-8') ?></label><input type="text" name="link_type"></div>
-      </div>
-      <label><?= htmlspecialchars($t('scan.filter_search'), ENT_QUOTES, 'UTF-8') ?></label>
-      <input type="text" name="search">
-      <button type="submit"><?= htmlspecialchars($t('common.submit'), ENT_QUOTES, 'UTF-8') ?></button>
-    </form>
-  </section>
-
-  <section class="panel">
-    <h2><?= htmlspecialchars($t('dashboard.latest_scans'), ENT_QUOTES, 'UTF-8') ?></h2>
-    <?php if (empty($scans)): ?>
-      <p><?= htmlspecialchars($t('dashboard.no_scans'), ENT_QUOTES, 'UTF-8') ?></p>
-    <?php else: ?>
-      <table>
-        <thead><tr><th>ID</th><th><?= htmlspecialchars($t('scan.status'), ENT_QUOTES, 'UTF-8') ?></th><th><?= htmlspecialchars($t('scan.total_targets'), ENT_QUOTES, 'UTF-8') ?></th><th><?= htmlspecialchars($t('scan.processed_targets'), ENT_QUOTES, 'UTF-8') ?></th><th><?= htmlspecialchars($t('common.actions'), ENT_QUOTES, 'UTF-8') ?></th></tr></thead>
-        <tbody>
-          <?php foreach ($scans as $scan): ?>
+      <?php if ($scans === []): ?>
+        <div class="empty"><p><?= $e($t('dashboard.no_scans')) ?></p><p class="muted"><?= $e($t('project.no_scans_help')) ?></p></div>
+      <?php else: ?>
+        <table class="tbl stack">
+          <caption class="sr"><?= $e($t('dashboard.latest_scans')) ?></caption>
+          <thead>
             <tr>
-              <td>#<?= (int) $scan['id'] ?></td>
-              <td><?= htmlspecialchars($scan['status'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= (int) $scan['total_targets'] ?></td>
-              <td><?= (int) $scan['processed_targets'] ?></td>
-              <td><a href="/scans/<?= (int) $scan['id'] ?>"><?= htmlspecialchars($t('scan.details'), ENT_QUOTES, 'UTF-8') ?></a></td>
+              <th scope="col" style="width:13%"><?= $e($t('scan.id')) ?></th>
+              <th scope="col" style="width:18%"><?= $e($t('scan.status')) ?></th>
+              <th scope="col" class="num" style="width:15%"><?= $e($t('scan.total_targets')) ?></th>
+              <th scope="col" style="width:28%"><?= $e($t('scan.processed_targets')) ?></th>
+              <th scope="col" style="width:26%"><?= $e($t('common.actions')) ?></th>
             </tr>
-          <?php endforeach; ?>
-        </tbody>
-      </table>
-    <?php endif; ?>
-  </section>
+          </thead>
+          <tbody>
+            <?php foreach ($scans as $scan): ?>
+              <tr>
+                <td data-label="<?= $e($t('scan.id')) ?>"><strong class="mono">#<?= (int) $scan['id'] ?></strong></td>
+                <td data-label="<?= $e($t('scan.status')) ?>"><?= $partial('status_badge', ['status' => $scan['status']]) ?></td>
+                <td class="num" data-label="<?= $e($t('scan.total_targets')) ?>"><?= (int) $scan['total_targets'] ?></td>
+                <td data-label="<?= $e($t('scan.processed_targets')) ?>"><?= $partial('scan_progress', ['scan' => $scan]) ?></td>
+                <td class="act full" data-label="<?= $e($t('common.actions')) ?>"><a href="/scans/<?= (int) $scan['id'] ?>"><?= $e($t('scan.details')) ?><span class="sr"> #<?= (int) $scan['id'] ?></span></a></td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      <?php endif; ?>
+    </section>
+  </div>
+
+  <div class="duo">
+    <section class="panel split" id="schedules">
+      <div class="pad">
+        <div class="panel-h"><h2><?= $e($t('nav.schedules')) ?></h2></div>
+        <?php if ($schedules === []): ?>
+          <div class="empty"><p><?= $e($t('schedule.empty')) ?></p><p class="muted"><?= $e($t('schedule.empty_help')) ?></p></div>
+        <?php else: ?>
+          <table class="tbl stack">
+            <caption class="sr"><?= $e($t('nav.schedules')) ?></caption>
+            <thead>
+              <tr>
+                <th scope="col" style="width:28%"><?= $e($t('schedule.name')) ?></th>
+                <th scope="col" style="width:38%"><?= $e($t('schedule.rrule')) ?></th>
+                <th scope="col" style="width:34%"><?= $e($t('schedule.next_run')) ?></th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($schedules as $schedule): ?>
+                <tr>
+                  <td class="full" data-label="<?= $e($t('schedule.name')) ?>"><strong class="break"><bdi><?= $e($schedule['name']) ?></bdi></strong></td>
+                  <td class="full" data-label="<?= $e($t('schedule.rrule')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($schedule['rrule']) ?></span></td>
+                  <td class="full" data-label="<?= $e($t('schedule.next_run')) ?>"><?= $format->time($schedule['next_run_at']) ?: $partial('not_available') ?></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        <?php endif; ?>
+      </div>
+      <div class="add pad">
+        <h3><?= $e($t('schedule.create')) ?></h3>
+        <form method="post" action="<?= $path ?>/schedules">
+          <?= $csrf ?>
+          <fieldset>
+            <div class="f">
+              <label for="schedule-name"><?= $e($t('schedule.name')) ?></label>
+              <input id="schedule-name" type="text" name="name" required dir="auto">
+            </div>
+            <div class="formrow">
+              <div class="f">
+                <label for="schedule-timezone"><?= $e($t('schedule.timezone')) ?></label>
+                <input id="schedule-timezone" type="text" name="timezone" value="UTC" dir="ltr">
+              </div>
+              <div class="f">
+                <label for="schedule-root-domain"><?= $e($t('project.root_domain')) ?></label>
+                <input id="schedule-root-domain" class="m" type="text" name="root_domain" value="<?= $e($project['root_domain']) ?>" required dir="ltr">
+              </div>
+            </div>
+            <div class="f">
+              <label for="schedule-rrule"><?= $e($t('schedule.rrule')) ?></label>
+              <input id="schedule-rrule" class="m" type="text" name="rrule" value="FREQ=HOURLY;INTERVAL=24" required dir="ltr" aria-describedby="schedule-rrule-hint"<?= $invalid('schedule-rrule') ?>>
+              <p class="hint" id="schedule-rrule-hint"><?= $e($t('schedule.rrule_hint')) ?></p>
+            </div>
+            <div class="f">
+              <label for="schedule-targets"><?= $e($t('scan.urls')) ?></label>
+              <textarea id="schedule-targets" class="m" name="targets" rows="4" required dir="ltr" spellcheck="false"></textarea>
+            </div>
+            <div class="actions"><button type="submit" class="btn"><?= $e($t('schedule.create')) ?></button></div>
+          </fieldset>
+        </form>
+      </div>
+    </section>
+
+    <section class="panel split" id="saved-views">
+      <div class="pad">
+        <div class="panel-h"><h2><?= $e($t('project.saved_views')) ?></h2></div>
+        <?php if ($savedViews === []): ?>
+          <div class="empty"><p><?= $e($t('saved_view.empty')) ?></p><p class="muted"><?= $e($t('saved_view.empty_help')) ?></p></div>
+        <?php else: ?>
+          <table class="tbl stack">
+            <caption class="sr"><?= $e($t('project.saved_views')) ?></caption>
+            <thead>
+              <tr>
+                <th scope="col" style="width:34%"><?= $e($t('common.name')) ?></th>
+                <th scope="col" style="width:66%"><?= $e($t('saved_view.filters')) ?></th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($savedViews as $view): ?>
+                <tr>
+                  <td class="full" data-label="<?= $e($t('common.name')) ?>"><strong class="break"><bdi><?= $e($view['name']) ?></bdi></strong></td>
+                  <td class="full" data-label="<?= $e($t('saved_view.filters')) ?>">
+                    <span class="tags">
+                      <?php foreach ($filterTags($view['filters_json']) as $filter): ?>
+                        <?php if ($filter['text'] !== null): ?>
+                          <span class="tag"><?= $e($t($filter['label']) . ': ' . $t($filter['text'])) ?></span>
+                        <?php else: ?>
+                          <span class="tag break" style="white-space:normal"><?= $e($t($filter['label'])) ?>: <bdi><?= $e($filter['value']) ?></bdi></span>
+                        <?php endif; ?>
+                      <?php endforeach; ?>
+                    </span>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        <?php endif; ?>
+      </div>
+      <div class="add pad">
+        <h3><?= $e($t('saved_view.add')) ?></h3>
+        <form method="post" action="<?= $path ?>/saved-views">
+          <?= $csrf ?>
+          <fieldset>
+            <div class="f">
+              <label for="view-name"><?= $e($t('common.name')) ?></label>
+              <input id="view-name" type="text" name="name" required dir="auto">
+            </div>
+            <div class="formrow">
+              <div class="f">
+                <label for="view-sort"><?= $e($t('scan.sort')) ?></label>
+                <select id="view-sort" name="sort">
+                  <?php foreach ([ResultFilters::DEFAULT_SORT, 'da_desc'] as $sort): ?>
+                    <option value="<?= $e($sort) ?>"><?= $e($t(ResultFilters::SORTS[$sort])) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="f">
+                <label for="view-status"><?= $e($t('scan.status')) ?></label>
+                <select id="view-status" name="status">
+                  <option value=""><?= $e($t('scan.any_status')) ?></option>
+                  <?php foreach (ResultFilters::STATUSES as $value => $label): ?>
+                    <option value="<?= $e($value) ?>"><?= $e($t($label)) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="f">
+                <label for="view-link-type"><?= $e($t('result.link_type')) ?></label>
+                <select id="view-link-type" name="link_type">
+                  <option value=""><?= $e($t('scan.any_link_type')) ?></option>
+                  <?php foreach (ResultFilters::LINK_TYPES as $value => $label): ?>
+                    <option value="<?= $e($value) ?>"><?= $e($t($label)) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
+              <div class="f">
+                <label for="view-search"><?= $e($t('scan.filter_search')) ?></label>
+                <input id="view-search" type="text" name="search" dir="auto">
+              </div>
+            </div>
+            <div class="actions"><button type="submit" class="btn"><?= $e($t('saved_view.save')) ?></button></div>
+          </fieldset>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <div class="duo">
+    <section class="panel split" id="notifications">
+      <div class="pad">
+        <div class="panel-h">
+          <h2><?= $e($t('project.notifications')) ?></h2>
+          <p class="muted small"><?= $e($t('notification.event_scan_completed')) ?></p>
+        </div>
+        <?php if ($notifications === []): ?>
+          <div class="empty"><p><?= $e($t('notification.empty')) ?></p><p class="muted"><?= $e($t('notification.empty_help')) ?></p></div>
+        <?php else: ?>
+          <table class="tbl stack">
+            <caption class="sr"><?= $e($t('project.notifications')) ?></caption>
+            <thead>
+              <tr>
+                <th scope="col" style="width:26%"><?= $e($t('notification.channel')) ?></th>
+                <th scope="col" style="width:74%"><?= $e($t('notification.destination')) ?></th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($notifications as $notification): ?>
+                <tr>
+                  <td class="full" data-label="<?= $e($t('notification.channel')) ?>"><span class="tag"><?= $e($t('channel.' . $notification['channel'])) ?></span></td>
+                  <td class="full" data-label="<?= $e($t('notification.destination')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($notification['destination']) ?></span></td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        <?php endif; ?>
+      </div>
+      <div class="add pad">
+        <h3><?= $e($t('notification.add')) ?></h3>
+        <form method="post" action="<?= $path ?>/notifications">
+          <?= $csrf ?>
+          <fieldset<?= $disabled($canEdit) ?>>
+            <?= $canEdit ? '' : $locked('project.notifications_locked') ?>
+            <div class="f">
+              <label for="notification-channel"><?= $e($t('notification.channel')) ?></label>
+              <select id="notification-channel" name="channel"<?= $invalid('notification-channel') ?>>
+                <?php foreach (['email', 'slack', 'webhook'] as $channel): ?>
+                  <option value="<?= $channel ?>"><?= $e($t('channel.' . $channel)) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="f">
+              <label for="notification-destination"><?= $e($t('notification.destination')) ?></label>
+              <input id="notification-destination" class="m" type="text" name="destination" required dir="ltr" aria-describedby="notification-destination-hint">
+              <p class="hint" id="notification-destination-hint"><?= $e($t('notification.destination_hint')) ?></p>
+            </div>
+            <div class="f">
+              <label for="notification-secret"><?= $e($t('notification.secret')) ?></label>
+              <input id="notification-secret" type="password" name="secret" autocomplete="off" dir="ltr" aria-describedby="notification-secret-hint">
+              <p class="hint" id="notification-secret-hint"><?= $e($t('notification.secret_hint')) ?></p>
+            </div>
+            <div class="actions"><button type="submit" class="btn"<?= $disabled($canEdit) ?>><?= $e($t('notification.add')) ?></button></div>
+          </fieldset>
+        </form>
+      </div>
+    </section>
+
+    <section class="panel split" id="members">
+      <div class="pad">
+        <div class="panel-h"><h2><?= $e($t('project.members')) ?></h2></div>
+        <table class="tbl stack">
+          <caption class="sr"><?= $e($t('project.members')) ?></caption>
+          <thead>
+            <tr>
+              <th scope="col" style="width:70%"><?= $e($t('auth.email')) ?></th>
+              <th scope="col" style="width:30%"><?= $e($t('project.role')) ?></th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($members as $member): ?>
+              <tr>
+                <td class="full" data-label="<?= $e($t('auth.email')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($member['email']) ?></span></td>
+                <td data-label="<?= $e($t('project.role')) ?>"><span class="tag role"><?= $e($t('role.' . $member['role'])) ?></span></td>
+              </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+      <div class="add pad">
+        <h3><?= $e($t('project.add_member')) ?></h3>
+        <form method="post" action="<?= $path ?>/members">
+          <?= $csrf ?>
+          <fieldset<?= $disabled($canManageMembers) ?>>
+            <?= $canManageMembers ? '' : $locked('project.members_locked') ?>
+            <div class="f">
+              <label for="member-email"><?= $e($t('auth.email')) ?></label>
+              <input id="member-email" type="email" name="email" required dir="ltr" aria-describedby="member-email-hint"<?= $invalid('member-email') ?>>
+              <p class="hint" id="member-email-hint"><?= $e($t('project.member_hint')) ?></p>
+            </div>
+            <div class="f">
+              <label for="member-role"><?= $e($t('project.role')) ?></label>
+              <select id="member-role" name="role">
+                <?php foreach (['viewer', 'editor', 'admin'] as $role): ?>
+                  <option value="<?= $role ?>"><?= $e($t('role.' . $role)) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="actions"><button type="submit" class="btn"<?= $disabled($canManageMembers) ?>><?= $e($t('project.save_member')) ?></button></div>
+          </fieldset>
+        </form>
+      </div>
+    </section>
+  </div>
 </main>
-<?php require __DIR__ . '/partials/form_submit_feedback.php'; ?>
+<?= $partial('foot') ?>
+<?= $partial('form_submit_feedback') ?>
 </body>
 </html>

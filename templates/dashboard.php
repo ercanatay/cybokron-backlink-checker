@@ -128,16 +128,11 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
         </thead>
         <tbody>
           <?php foreach ($latestScans as $scan): ?>
-            <?php
-            $total = (int) $scan['total_targets'];
-            $processed = (int) $scan['processed_targets'];
-            $stopped = in_array($scan['status'], ['failed', 'cancelled'], true) ? ' class="stopped"' : '';
-            ?>
             <tr>
               <td data-label="<?= $e($t('scan.id')) ?>"><a href="/scans/<?= (int) $scan['id'] ?>"><span class="mono">#<?= (int) $scan['id'] ?></span></a></td>
               <td data-label="<?= $e($t('scan.status')) ?>"><?= $partial('status_badge', ['status' => $scan['status']]) ?></td>
-              <td class="num" data-label="<?= $e($t('scan.total_targets')) ?>"><?= $total ?></td>
-              <td data-label="<?= $e($t('scan.processed_targets')) ?>"><span class="prog"><progress max="<?= max(1, $total) ?>" value="<?= $processed ?>"<?= $stopped ?> aria-label="<?= $e($t('scan.processed_targets')) ?>"></progress><span><?= $processed ?> / <?= $total ?></span></span></td>
+              <td class="num" data-label="<?= $e($t('scan.total_targets')) ?>"><?= (int) $scan['total_targets'] ?></td>
+              <td data-label="<?= $e($t('scan.processed_targets')) ?>"><?= $partial('scan_progress', ['scan' => $scan]) ?></td>
               <td class="full" data-label="<?= $e($t('scan.created_at')) ?>"><?= $format->time($scan['created_at']) ?></td>
             </tr>
           <?php endforeach; ?>

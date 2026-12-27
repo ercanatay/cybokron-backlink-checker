@@ -133,6 +133,10 @@ final class WebController
         $notifications = $this->projects->notifications($projectId);
         $savedViews = $this->savedViews->listForUser((int) $user['id'], $projectId);
         $schedules = $this->schedules->listByProject($projectId);
+        $flash = $this->pullFlash();
+        // The forms only explain these rules; every POST action checks them again.
+        $isAdmin = $this->isAdmin($user);
+        $role = (string) $project['membership_role'];
 
         return Response::html($this->render('project', [
             'project' => $project,
@@ -141,8 +145,17 @@ final class WebController
             'notifications' => $notifications,
             'savedViews' => $savedViews,
             'schedules' => $schedules,
-            'error' => null,
-            'flash' => $this->pullFlash(),
+            'canEdit' => $isAdmin || in_array($role, ['admin', 'editor'], true),
+            'canManageMembers' => $isAdmin || $role === 'admin',
+            'flash' => $flash,
+            'errorField' => match ($flash['key'] ?? null) {
+                'validation.root_domain' => 'scan-root-domain',
+                'validation.urls_required', 'validation.urls_limit' => 'scan-urls',
+                'validation.rrule' => 'schedule-rrule',
+                'validation.channel' => 'notification-channel',
+                'validation.user_not_found' => 'member-email',
+                default => null,
+            },
         ]));
     }
 
@@ -173,7 +186,7 @@ final class WebController
             $this->audit->log((int) $user['id'], 'project.member.upsert', 'project', (string) $projectId);
             $this->flash('success', $this->t('flash.member_updated'));
         } catch (ValidationException $e) {
-            $this->flash('error', $this->validationMessage($e));
+            $this->flashValidation($e);
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -207,7 +220,7 @@ final class WebController
             );
             $this->flash('success', $this->t('flash.notification_added'));
         } catch (ValidationException $e) {
-            $this->flash('error', $this->validationMessage($e));
+            $this->flashValidation($e);
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -244,7 +257,7 @@ final class WebController
             $this->audit->log((int) $user['id'], 'scan.create', 'scan', (string) $scanId, ['project_id' => $projectId]);
             $this->flash('success', $this->t('flash.scan_queued'));
         } catch (ValidationException $e) {
-            $this->flash('error', $this->validationMessage($e));
+            $this->flashValidation($e);
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -433,7 +446,7 @@ final class WebController
             );
             $this->flash('success', $this->t('flash.schedule_created'));
         } catch (ValidationException $e) {
-            $this->flash('error', $this->validationMessage($e));
+            $this->flashValidation($e);
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -619,15 +632,26 @@ final class WebController
     private function flash(string $type, string $message): void
     {
         $_SESSION['_flash'] = ['type' => $type, 'message' => $message];
+        unset($_SESSION['_flash_key']);
     }
 
     /**
-     * @return array<string, string>|null
+     * Error message for the next page, with the key that tells it which field to mark.
+     */
+    private function flashValidation(ValidationException $e): void
+    {
+        $this->flash('error', $this->validationMessage($e));
+        $_SESSION['_flash_key'] = $e->details()['message_key'] ?? null;
+    }
+
+    /**
+     * @return array{type: string, message: string, key: string|null}|null key is set for validation errors
      */
     private function pullFlash(): ?array
     {
         $flash = $_SESSION['_flash'] ?? null;
-        unset($_SESSION['_flash']);
+        $key = $_SESSION['_flash_key'] ?? null;
+        unset($_SESSION['_flash'], $_SESSION['_flash_key']);
 
         if (!is_array($flash)) {
             return null;
@@ -636,6 +660,7 @@ final class WebController
         return [
             'type' => (string) ($flash['type'] ?? 'info'),
             'message' => (string) ($flash['message'] ?? ''),
+            'key' => is_string($key) ? $key : null,
         ];
     }
 

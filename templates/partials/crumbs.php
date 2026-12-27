@@ -7,7 +7,7 @@
 $last = array_key_last($items);
 ?>
 <nav aria-label="<?= $e($t('a11y.breadcrumb')) ?>">
-  <ol class="crumbs">
+  <ol class="crumbs break">
     <li><a href="/dashboard"><?= $e($t('nav.dashboard')) ?></a></li>
     <?php foreach ($items as $index => $item): ?>
       <?php $current = $index === $last ? ' aria-current="page"' : ''; ?>
