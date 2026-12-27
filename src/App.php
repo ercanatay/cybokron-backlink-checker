@@ -86,7 +86,7 @@ final class App
 
         $passwordHasher = new PasswordHasher();
         $csrf = new Csrf();
-        $auth = new AuthService($this->db, $passwordHasher, $this->config);
+        $auth = new AuthService($this->db, $passwordHasher, $this->config, $this->logger);
         $auth->bootstrapDefaults();
 
         $normalizer = new UrlNormalizer();

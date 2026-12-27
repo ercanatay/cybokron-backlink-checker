@@ -21,7 +21,7 @@ return static function (TestRunner $t): void {
     /**
      * @param array<int, array<string, mixed>> $responses
      */
-    $setup = static function (string $channel, string $destination, array $responses = [], ?string $secret = null): object {
+    $setup = static function (string $channel, string $destination, array $responses = [], ?string $secret = null, string $globalSecret = 'global-secret'): object {
         $db = new Database(sys_get_temp_dir() . '/backlink_checker_notify_' . uniqid('', true) . '.sqlite');
         (new Migrator($db, dirname(__DIR__, 2) . '/migrations', new JsonLogger(sys_get_temp_dir() . '/backlink_checker_test.log')))->migrate();
         $now = gmdate('c');
@@ -35,7 +35,7 @@ return static function (TestRunner $t): void {
 
         $config = new Config([
             'QUEUE_MAX_ATTEMPTS' => 3,
-            'WEBHOOK_SIGNING_SECRET' => 'global-secret',
+            'WEBHOOK_SIGNING_SECRET' => $globalSecret,
             'SLACK_WEBHOOK_URL' => 'https://' . FakeTransport::HOST . '/global-slack',
             'SMTP_FROM' => "sender@example.com\r\nBcc: evil@example.com",
         ]);
@@ -102,6 +102,17 @@ return static function (TestRunner $t): void {
 
             $row = $ctx->db->fetchOne('SELECT * FROM webhook_deliveries');
             $t->assertSame([204, 1, 1], [(int) $row['status_code'], (int) $row['success'], (int) $row['attempt']]);
+        }
+    });
+
+    $t->test('webhook is not signed with an empty or published secret', static function () use ($t, $setup, $hook): void {
+        foreach ([['', '', null], [null, 'change_webhook_secret', null], ['change_webhook_secret', 'global-secret', null], ['own', '', 'own']] as [$secret, $global, $expected]) {
+            $ctx = $setup('webhook', $hook, [['status' => 204]], $secret, $global);
+            ($ctx->notify)();
+            $job = $ctx->queue->reserveNext();
+            $t->assertTrue($ctx->webhooks->deliverJob($job, json_decode($job['payload_json'], true))['success']);
+            $body = $ctx->transport->requests[0][CURLOPT_POSTFIELDS];
+            $t->assertSame($expected === null ? null : hash_hmac('sha256', $body, $expected), $ctx->transport->header(0, 'X-Backlink-Signature'));
         }
     });
 

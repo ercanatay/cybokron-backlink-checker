@@ -17,6 +17,8 @@ foreach ([
     'MOZ_SECRET_KEY' => '',
     'SLACK_WEBHOOK_URL' => '',
     'SECURITY_FORCE_HTTPS' => 'false',
+    'BOOTSTRAP_ADMIN_EMAIL' => 'admin@example.com',
+    'BOOTSTRAP_ADMIN_PASSWORD' => 'test-only-password',
 ] as $key => $value) {
     $_ENV[$key] = $value;
     putenv($key . '=' . $value);

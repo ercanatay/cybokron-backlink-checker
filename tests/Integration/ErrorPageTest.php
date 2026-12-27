@@ -63,7 +63,7 @@ return static function (TestRunner $t): void {
 
     $t->test('form without a token is rejected when the session has none', static function () use ($t, $request, $contains, $user): void {
         $forms = [
-            ['/login', ['email' => 'admin@example.com', 'password' => 'ChangeThisNow!'], []],
+            ['/login', ['email' => 'admin@example.com', 'password' => (string) getenv('BOOTSTRAP_ADMIN_PASSWORD')], []],
             ['/projects', ['name' => 'P', 'root_domain' => 'example.com'], $user(['admin'])],
         ];
         foreach ($forms as [$path, $post, $session]) {

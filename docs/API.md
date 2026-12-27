@@ -14,7 +14,7 @@ Request:
 ```json
 {
   "email": "admin@example.com",
-  "password": "ChangeThisNow!",
+  "password": "<your password>",
   "token_name": "CI Token",
   "scopes": ["*"]
 }
