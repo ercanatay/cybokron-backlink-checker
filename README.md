@@ -2,12 +2,22 @@
 
 Cybokron Backlink Checker is a modular PHP platform for backlink auditing at team scale. It includes asynchronous scans, RBAC, API access, scheduling, alerts, export pipelines, and 10-language localization (including Turkish).
 
+## Unreleased
+
+- Fixed settings from `.env.example` that never reached the app (`MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`).
+- Real environment variables now take precedence over `.env`; the test suite no longer touches the development database.
+- Login and guest error pages follow `Accept-Language`, then `APP_DEFAULT_LOCALE`.
+- CSV/TXT exports are RFC 4180 compliant and free of PHP 8.4 deprecations.
+- Improved detection of `none` robots directives, repeated `X-Robots-Tag` headers, comma-separated `rel` values, and redirects.
+- Webhook retries report the real attempt number and failure reason.
+- Added `public/.htaccess` for Apache deployments.
+- Regression suite (`php tests/run.php`): 67/67 passing on PHP 8.4.27.
+
 ## Latest Release (v2.1.7 - 2026-02-12)
 
 - Renamed product branding to **Cybokron Backlink Checker** across defaults, localization catalogs, architecture docs, and notification subjects.
 - Updated updater test fixtures to the renamed GitHub repository: `https://github.com/ercanatay/cybokron-backlink-checker`.
 - Aligned package metadata and default crawler user-agent with the new brand identity.
-- Re-ran local regression suite (`php tests/run.php`) with 47/47 passing tests on PHP 8.4.11.
 
 ## Release Snapshot (2026-02-12)
 
@@ -287,6 +297,8 @@ CI pipeline:
 - Lint + automated tests on push/pull request
 
 ## Key Environment Variables
+
+Variables already defined in the process environment take precedence over `.env`.
 
 - `APP_ENV`, `APP_DEBUG`, `APP_URL`, `APP_KEY`
 - `DB_PATH`
