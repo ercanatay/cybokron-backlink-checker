@@ -76,14 +76,6 @@ final class ExportService
     }
 
     /**
-     * @return array<string, mixed>|null
-     */
-    public function findForProject(int $exportId, int $projectId): ?array
-    {
-        return $this->db->fetchOne('SELECT * FROM exports WHERE id = ? AND project_id = ?', [$exportId, $projectId]);
-    }
-
-    /**
      * @param array<int, array<string, mixed>> $rows
      */
     private function writeCsv(string $path, array $rows, string $delimiter): bool

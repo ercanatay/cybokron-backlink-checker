@@ -362,11 +362,7 @@ final class WebController
         $user = $this->requireUser();
         $exportId = (int) ($params['id'] ?? 0);
 
-        $export = $this->exports->findForProject($exportId, (int) ($request->query['project_id'] ?? 0));
-        if ($export === null) {
-            // Try by any project the user can access
-            $export = $this->findAccessibleExport($exportId, (int) $user['id']);
-        }
+        $export = $this->findAccessibleExport($exportId, (int) $user['id']);
 
         $filePath = (string) ($export['file_path'] ?? '');
         if ($export === null || $filePath === '' || !is_file($filePath) || !$this->exports->isValidExportPath($filePath)) {
