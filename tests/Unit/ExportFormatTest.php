@@ -59,4 +59,47 @@ return static function (TestRunner $t): void {
 
         $t->assertSame([], array_values(array_unique($diagnostics)));
     });
+
+    $t->test('cells that look like a formula stay text in CSV and TXT', static function () use ($t): void {
+        $service = new ExportService((new ReflectionClass(Database::class))->newInstanceWithoutConstructor(), new Config([]));
+        $write = static function (string $method, array $rows, mixed ...$more) use ($service): string {
+            $path = (string) tempnam(sys_get_temp_dir(), 'blc');
+            (new ReflectionMethod($service, $method))->invoke($service, $path, $rows, ...$more);
+
+            return $path;
+        };
+        $formulas = ['=HYPERLINK("https://evil.example","x")', '+1', '-1+1', '@SUM(1)', " \t=1", "\tx", "\r=1", "\u{00A0}=1", "\u{FEFF}=1", "\u{FF1D}1", "\xFF=1"];
+        $harmless = ['', 'plain', 'a=b', "'=1", 'ğüş - x', '1-2', '"=1"'];
+        $rows = array_map(static fn (string $text): array => ['source_url' => $text, 'source_domain' => $text, 'final_url' => $text, 'anchor_text' => $text, 'error_message' => $text, 'domain_authority' => -1.5], [...$formulas, ...$harmless]);
+
+        foreach ([',', "\t"] as $delimiter) {
+            $path = $write('writeCsv', $rows, $delimiter);
+            $file = fopen($path, 'rb');
+            fgetcsv($file, null, $delimiter, '"', '');
+            foreach ($rows as $index => $row) {
+                $cells = fgetcsv($file, null, $delimiter, '"', '');
+                $expected = ($index < count($formulas) ? "'" : '') . $row['anchor_text'];
+                foreach ([0, 1, 2, 8, 11] as $column) {
+                    $t->assertSame($expected, $cells[$column], json_encode($row['anchor_text'], JSON_INVALID_UTF8_SUBSTITUTE) . ' column ' . $column);
+                }
+                $t->assertSame('-1.5', $cells[9], 'numbers stay numbers');
+            }
+            fclose($file);
+            unlink($path);
+        }
+
+        $path = $write('writeXlsx', $rows);
+        $zip = new ZipArchive();
+        $zip->open($path);
+        $sheet = new SimpleXMLElement((string) $zip->getFromName('xl/worksheets/sheet1.xml'));
+        $zip->close();
+        unlink($path);
+        foreach ($sheet->sheetData->row as $row) {
+            foreach ($row->c as $cell) {
+                $t->assertSame('inlineStr', (string) $cell['t']);
+                $t->assertTrue(!isset($cell->f), 'no formula');
+            }
+        }
+        $t->assertSame($formulas[0], (string) $sheet->sheetData->row[1]->c[8]->is->t, 'XLSX keeps the text as it is');
+    });
 };
