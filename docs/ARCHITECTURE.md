@@ -19,6 +19,7 @@ Cybokron Backlink Checker is a modular PHP application using an SSR web UI plus 
 - Scheduler loop (`bin/scheduler.php`)
 - Retention task (`bin/cleanup.php`)
 - Updater CLI (`bin/updater.php`)
+- Administration CLI (`bin/user.php`, `bin/schedule.php`)
 
 ## Updater flow
 - `scheduler.php` periodically enqueues `updater.check` jobs.
@@ -26,14 +27,17 @@ Cybokron Backlink Checker is a modular PHP application using an SSR web UI plus 
 - `UpdaterService` performs:
   - GitHub latest release lookup
   - release/tag validation (`stable semver` only)
-  - safe apply pipeline (`git pull --ff-only`, optional `composer install`, migration)
+  - comparison of the confirmed commit with the release tag on the remote
+  - safe apply pipeline (`git merge --ff-only <commit>`, optional `composer install`, migration)
   - DB backup + rollback to previous commit on failure
   - updater state persistence in `settings` (`updater.config`, `updater.state`)
 
 ## Security posture
-- Hardened session cookies (`HttpOnly`, `SameSite`, optional secure cookie)
+- Hardened session cookies (`HttpOnly`, `SameSite`, secure cookie on HTTPS); the account is read again on every request
 - CSRF token enforcement on state-changing forms
-- API bearer token scopes
+- API bearer token scopes, expiry and revocation
+- `src/Http/Authz.php`: project roles, shared by web and API
+- `src/Services/HttpClient.php` + `src/Security/SsrfGuard.php`: the only way for scans and webhooks to reach other servers
 - Basic request rate limiting in SQLite
 - Structured JSON logs and correlation IDs
 - CSP + security headers

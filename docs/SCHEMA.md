@@ -1,6 +1,6 @@
 # SQLite Schema
 
-Migration file: `migrations/001_init.sql`
+Migration files: `migrations/001_init.sql`, `migrations/002_session_version.sql` (`users.session_version`, raised to end all sessions of a user)
 
 ## Identity and access
 - `users`

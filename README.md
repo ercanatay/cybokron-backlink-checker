@@ -4,6 +4,10 @@ Cybokron Backlink Checker is a modular PHP platform for backlink auditing at tea
 
 Version 2.2.0 brings a redesigned web interface: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
 
+## Unreleased
+
+Security hardening for outbound requests, accounts, roles, API tokens, schedules, exports, the updater and Docker. Some behavior changes; read the [upgrade notes](docs/SECURITY.md) first.
+
 ## Latest Release (v2.2.0 - 2026-12-27)
 
 ### Highlights
@@ -183,12 +187,12 @@ cp .env.example .env
 ```
 
 2. Edit `.env`:
-- `APP_KEY`
 - `BOOTSTRAP_ADMIN_EMAIL`
-- `BOOTSTRAP_ADMIN_PASSWORD`
+- `BOOTSTRAP_ADMIN_PASSWORD` (required, at least 12 characters)
+- `WEBHOOK_SIGNING_SECRET` (random value) if webhooks are used
 - `MOZ_ACCESS_ID`
 - `MOZ_SECRET_KEY`
-- webhook/slack settings if used
+- Slack settings if used
 
 3. Run migrations:
 
@@ -222,7 +226,7 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
-Application URL: `http://localhost:8080`
+Application URL: `http://localhost:8080`, only on this computer. The code comes from the image, so run the command again after an update. Details: `/docs/DEPLOYMENT.md`.
 
 Services:
 - `web` (Nginx)
@@ -247,7 +251,8 @@ Services:
 
 ## Authentication and RBAC
 
-- Bootstraps first admin from `.env` if no users exist.
+- Bootstraps first admin from `.env` if no users exist. Without a password of your own, the application does not start.
+- Accounts, passwords and tokens are managed with `php bin/user.php`.
 - Roles:
   - `admin`: full control
   - `editor`: scan + schedule + notification management
@@ -257,8 +262,10 @@ Services:
 
 Base: `/api/v1`
 
-- `POST /auth/login`
+- `POST /auth/login`, `POST /auth/logout`
+- `GET /tokens`, `POST /tokens/{tokenId}/revoke`
 - `POST /projects`
+- `POST /projects/{projectId}/members/remove`
 - `POST /scans`
 - `GET /scans/{scanId}`
 - `GET /scans/{scanId}/results`
@@ -282,6 +289,8 @@ Commands:
 php bin/worker.php
 php bin/scheduler.php
 php bin/cleanup.php
+php bin/schedule.php list
+php bin/user.php list
 php bin/updater.php status
 php bin/updater.php check
 php bin/updater.php apply
@@ -291,10 +300,12 @@ php bin/updater.php apply
 
 - Release source: GitHub stable releases/tags (pre-release and draft are ignored).
 - Apply mode: admin-triggered update apply; periodic checks are automatic.
-- Apply pipeline: `git pull --ff-only` -> `php bin/migrate.php` -> `composer install` only when `composer.lock` changes.
+- Apply pipeline: verify the release commit -> `git merge --ff-only <commit>` -> `php bin/migrate.php` -> `composer install` only when `composer.lock` changes.
 - Safety controls:
   - updater lock file (`storage/updater/update.lock`)
   - dirty repository guard (apply is blocked)
+  - only the confirmed release commit is installed, never the tip of the branch
+  - optional check of signed tags (`UPDATER_REQUIRE_SIGNED_TAGS`)
   - SQLite backup before apply (`storage/updater/backups`)
   - rollback to previous commit + DB backup restore on failure
 - Dashboard controls:
@@ -312,12 +323,15 @@ Per-scan exports are generated on demand and persisted in `storage/exports`:
 
 ## Security Defaults
 
-- Session hardening (`HttpOnly`, `SameSite`, configurable secure cookie)
+- Session hardening (`HttpOnly`, `SameSite`, secure cookie on HTTPS); accounts and roles are checked on every request
 - CSRF tokens for state-changing forms
-- API scopes + token hashing (`sha256`)
+- API scopes, expiry and revocation + token hashing (`sha256`)
+- Outbound requests only to checked public addresses (SSRF protection)
 - Rate limiting in SQLite for login/API paths
 - Strict security headers and CSP
 - Audit logging for sensitive actions
+
+See `/docs/SECURITY.md`.
 
 ## Observability
 
@@ -342,12 +356,13 @@ CI pipeline:
 
 Variables already defined in the process environment take precedence over `.env`.
 
-- `APP_ENV`, `APP_DEBUG`, `APP_URL`, `APP_KEY`
+- `APP_ENV`, `APP_DEBUG`, `APP_URL`
 - `DB_PATH`
 - `SESSION_*`, `COOKIE_*`, `SECURITY_FORCE_HTTPS`
 - `RATE_LIMIT_LOGIN_PER_15_MIN`, `RATE_LIMIT_API_PER_MIN`
 - `MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `MOZ_API_ENDPOINT`
-- `SCAN_*`, `QUEUE_*`
+- `SCAN_*`, `QUEUE_*`, `OUTBOUND_ALLOWED_PORTS`
+- `API_TOKEN_TTL_DAYS`, `UPDATER_REQUIRE_SIGNED_TAGS`
 - `RETENTION_DAYS`
 - `WEBHOOK_SIGNING_SECRET`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`
 - `TELEMETRY_ENABLED`
@@ -365,7 +380,8 @@ See `/docs/MIGRATION.md`.
 ## Troubleshooting
 
 ### Login fails for bootstrap admin
-- Verify `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env`.
+- "Setup is not complete": run `php bin/migrate.php`; it says what is missing in `.env`.
+- `BOOTSTRAP_ADMIN_*` only counts for the first start. Later, use `php bin/user.php passwd <email>`.
 - Ensure database is writable (`data/`).
 
 ### Scans stay queued
@@ -373,6 +389,7 @@ See `/docs/MIGRATION.md`.
 
 ### Scheduled scans do not trigger
 - Scheduler is not running. Start `php bin/scheduler.php` or cron equivalent.
+- The schedule is paused after repeated failures: `php bin/schedule.php list`, then `resume <id>`.
 
 ### Moz DA/PA missing
 - Check `MOZ_ACCESS_ID` and `MOZ_SECRET_KEY`.
