@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace BacklinkChecker\Controllers;
 
 use BacklinkChecker\Database\Database;
+use BacklinkChecker\Http\Authz;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Security\TokenService;
@@ -86,6 +87,9 @@ final class ApiController
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
         if ($project === null) {
             return $this->error('forbidden', 'Project access denied', 403);
+        }
+        if (!Authz::canEditProject($project, $user)) {
+            return $this->error('forbidden', 'Your project role is read-only', 403);
         }
 
         $rootDomain = $input->string('root_domain', (string) $project['root_domain']);
@@ -172,6 +176,9 @@ final class ApiController
         if ($project === null) {
             return $this->error('forbidden', 'Project access denied', 403);
         }
+        if (!Authz::canEditProject($project, $user)) {
+            return $this->error('forbidden', 'Your project role is read-only', 403);
+        }
 
         $this->scans->cancelScan($scanId);
 
@@ -187,6 +194,9 @@ final class ApiController
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
         if ($project === null) {
             return $this->error('forbidden', 'Project access denied', 403);
+        }
+        if (!Authz::canEditProject($project, $user)) {
+            return $this->error('forbidden', 'Your project role is read-only', 403);
         }
 
         $name = $input->string('name', 'Scheduled Scan');

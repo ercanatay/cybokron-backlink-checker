@@ -40,9 +40,10 @@ return static function (TestRunner $t): void {
             'scans' => 'Your role is Viewer. Ask a project editor or admin to queue a scan.',
             'notifications' => 'Only a project editor or admin can add notifications.',
             'members' => 'Only a project admin can add or change members.',
+            'schedules' => 'Only a project editor or admin can add schedules.',
         ];
         $cases = [
-            ['viewer', [], ['scans', 'notifications', 'members']],
+            ['viewer', [], ['scans', 'notifications', 'members', 'schedules']],
             ['editor', [], ['members']],
             ['admin', [], []],
             ['viewer', ['admin'], []],
@@ -67,7 +68,7 @@ return static function (TestRunner $t): void {
             'members' => ['email' => 'nobody@example.com', 'role' => 'admin'],
             'schedules' => ['name' => 'S', 'targets' => 'https://example.org/a'],
         ];
-        $expected = ['viewer' => [403, 403, 403, 302], 'editor' => [302, 302, 403, 302], 'admin' => [302, 302, 302, 302]];
+        $expected = ['viewer' => [403, 403, 403, 403], 'editor' => [302, 302, 403, 302], 'admin' => [302, 302, 302, 302]];
         foreach ($expected as $role => $statuses) {
             foreach (array_keys($posts) as $index => $form) {
                 $response = $request('/projects/7/' . $form, ['method' => 'POST', 'session' => $user(), 'post' => $posts[$form], 'sql' => $project($role)]);

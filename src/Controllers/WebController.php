@@ -7,6 +7,7 @@ namespace BacklinkChecker\Controllers;
 use BacklinkChecker\Database\Database;
 use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Exceptions\ValidationException;
+use BacklinkChecker\Http\Authz;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Http\SessionManager;
@@ -138,9 +139,6 @@ final class WebController
         $schedules = $this->schedules->listByProject($projectId);
         $flash = $this->pullFlash();
         // The forms only explain these rules; every POST action checks them again.
-        $isAdmin = $this->isAdmin($user);
-        $role = (string) $project['membership_role'];
-
         return Response::html($this->render('project', [
             'project' => $project,
             'scans' => $scans,
@@ -148,8 +146,8 @@ final class WebController
             'notifications' => $notifications,
             'savedViews' => $savedViews,
             'schedules' => $schedules,
-            'canEdit' => $isAdmin || in_array($role, ['admin', 'editor'], true),
-            'canManageMembers' => $isAdmin || $role === 'admin',
+            'canEdit' => Authz::canEditProject($project, $user),
+            'canManageMembers' => Authz::canManageMembers($project, $user),
             'flash' => $flash,
             'errorField' => match ($flash['key'] ?? null) {
                 'validation.root_domain' => 'scan-root-domain',
@@ -177,7 +175,7 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
-        if (!in_array((string) ($project['membership_role'] ?? ''), ['admin'], true) && !in_array('admin', $user['roles'] ?? [], true)) {
+        if (!Authz::canManageMembers($project, $user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
@@ -211,7 +209,7 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
-        if (!in_array((string) ($project['membership_role'] ?? ''), ['admin', 'editor'], true) && !in_array('admin', $user['roles'] ?? [], true)) {
+        if (!Authz::canEditProject($project, $user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
@@ -246,7 +244,7 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
-        if (!in_array((string) ($project['membership_role'] ?? ''), ['admin', 'editor'], true) && !in_array('admin', $user['roles'] ?? [], true)) {
+        if (!Authz::canEditProject($project, $user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
@@ -301,6 +299,7 @@ final class WebController
         return Response::html($this->render('scan', [
             'project' => $project,
             'scan' => $scan,
+            'canEdit' => Authz::canEditProject($project, $user),
             'results' => $results,
             'trend' => $trend,
             'filters' => $filters,
@@ -324,6 +323,10 @@ final class WebController
 
         $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
         if ($project === null) {
+            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
+        }
+
+        if (!Authz::canEditProject($project, $user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
@@ -442,6 +445,10 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
+        if (!Authz::canEditProject($project, $user)) {
+            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
+        }
+
         $targets = $input->lines('targets');
 
         try {
@@ -496,7 +503,7 @@ final class WebController
             $_SESSION['user']['locale'] = $locale;
         }
 
-        if ($this->isAdmin($user)) {
+        if (Authz::isAdmin($user)) {
             $this->settings->set('telemetry.enabled', ['enabled' => $telemetryEnabled]);
             $this->settings->set('retention.days', ['days' => $retentionDays]);
         }
@@ -510,7 +517,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
-        if (!$this->isAdmin($user)) {
+        if (!Authz::isAdmin($user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
@@ -530,7 +537,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
-        if (!$this->isAdmin($user)) {
+        if (!Authz::isAdmin($user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
@@ -565,7 +572,7 @@ final class WebController
      */
     private function renderDashboard(array $user, array $projectForm = [], ?ValidationException $error = null): string
     {
-        $isAdmin = $this->isAdmin($user);
+        $isAdmin = Authz::isAdmin($user);
         $projects = $this->projects->listForUser((int) $user['id']);
         $telemetry = $this->settings->get('telemetry.enabled', ['enabled' => false]);
         $retention = $this->settings->get('retention.days', ['days' => 90]);
@@ -686,19 +693,6 @@ final class WebController
         $key = $e->details()['message_key'] ?? null;
 
         return is_string($key) ? $this->t($key) : $e->getMessage();
-    }
-
-    /**
-     * @param array<string, mixed> $user
-     */
-    private function isAdmin(array $user): bool
-    {
-        $roles = $user['roles'] ?? [];
-        if (!is_array($roles)) {
-            return false;
-        }
-
-        return in_array('admin', $roles, true);
     }
 
     /**

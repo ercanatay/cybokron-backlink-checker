@@ -49,7 +49,10 @@ return static function (TestRunner $t): void {
 
     $t->test('cancel form and its dialog exist only for queued and running scans', static function () use ($t, $request, $check, $user, $project, $scan): void {
         foreach (['queued' => true, 'running' => true, 'completed' => false, 'failed' => false, 'cancelled' => false] as $status => $canCancel) {
-            $response = $request('/scans/5', ['session' => $user(), 'sql' => [...$project(), $scan(5, $status, 40, 12)]]);
+            $viewer = $request('/scans/5', ['session' => $user(), 'sql' => [...$project('viewer'), $scan(5, $status, 40, 12)]]);
+            $check($viewer, [], ['/cancel"', 'data-confirm="', '<dialog'], 'viewer ' . $status);
+
+            $response = $request('/scans/5', ['session' => $user(), 'sql' => [...$project('editor'), $scan(5, $status, 40, 12)]]);
             $parts = [
                 '<form method="post" action="/scans/5/cancel" id="scan-cancel">',
                 'data-confirm="cancel-confirm"',
@@ -65,16 +68,19 @@ return static function (TestRunner $t): void {
         }
     });
 
-    $t->test('cancelling is open to viewers and never changes a finished scan', static function () use ($t, $request, $check, $user, $project, $scan): void {
+    $t->test('cancelling needs an editor and never changes a finished scan', static function () use ($t, $request, $check, $user, $project, $scan): void {
         foreach (['queued' => 'cancelled', 'running' => 'cancelled', 'completed' => 'completed', 'failed' => 'failed'] as $status => $after) {
-            $response = $request('/scans/5/cancel', ['method' => 'POST', 'session' => $user(), 'sql' => [...$project(), $scan(5, $status, 40, 12)], 'query' => 'SELECT status FROM scans']);
+            $response = $request('/scans/5/cancel', ['method' => 'POST', 'session' => $user(), 'sql' => [...$project('editor'), $scan(5, $status, 40, 12)], 'query' => 'SELECT status FROM scans']);
             $t->assertSame(302, $response['status'], $status);
             $t->assertSame([['status' => $after]], $response['rows'], $status);
         }
-        $page = $request('/scans/5', ['session' => $response['session'], 'sql' => [...$project(), $scan(5, 'cancelled', 40, 12)]]);
+        $page = $request('/scans/5', ['session' => $response['session'], 'sql' => [...$project('editor'), $scan(5, 'cancelled', 40, 12)]]);
         $check($page, ['<div class="flash success" role="status">', 'Scan cancelled']);
 
-        $noToken = $request('/scans/5/cancel', ['method' => 'POST', 'csrf' => false, 'session' => $user(), 'sql' => [...$project(), $scan(5, 'running', 40, 12)], 'query' => 'SELECT status FROM scans']);
+        $viewer = $request('/scans/5/cancel', ['method' => 'POST', 'session' => $user(), 'sql' => [...$project('viewer'), $scan(5, 'running', 40, 12)], 'query' => 'SELECT status FROM scans']);
+        $t->assertSame([403, [['status' => 'running']]], [$viewer['status'], $viewer['rows']], 'viewer');
+
+        $noToken = $request('/scans/5/cancel', ['method' => 'POST', 'csrf' => false, 'session' => $user(), 'sql' => [...$project('editor'), $scan(5, 'running', 40, 12)], 'query' => 'SELECT status FROM scans']);
         $t->assertSame(400, $noToken['status']);
         $t->assertSame([['status' => 'running']], $noToken['rows']);
     });

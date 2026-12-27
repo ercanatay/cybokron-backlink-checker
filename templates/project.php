@@ -9,7 +9,7 @@ use BacklinkChecker\Support\ResultFilters;
  * @var array<int, array<string, mixed>> $notifications
  * @var array<int, array<string, mixed>> $savedViews Views of the signed-in user
  * @var array<int, array<string, mixed>> $schedules
- * @var bool $canEdit May queue scans and add notifications
+ * @var bool $canEdit May queue scans and add schedules and notifications
  * @var bool $canManageMembers
  * @var array{type: string, message: string}|null $flash
  * @var string|null $errorField Id of the field that caused the error in $flash
@@ -143,7 +143,8 @@ $filterTags = static function (string $json) use ($t): array {
         <h3><?= $e($t('schedule.create')) ?></h3>
         <form method="post" action="<?= $path ?>/schedules">
           <?= $csrf ?>
-          <fieldset>
+          <fieldset<?= $disabled($canEdit) ?>>
+            <?= $canEdit ? '' : $locked('project.schedules_locked') ?>
             <div class="f">
               <label for="schedule-name"><?= $e($t('schedule.name')) ?></label>
               <input id="schedule-name" type="text" name="name" required dir="auto">
@@ -167,7 +168,7 @@ $filterTags = static function (string $json) use ($t): array {
               <label for="schedule-targets"><?= $e($t('scan.urls')) ?></label>
               <textarea id="schedule-targets" class="m" name="targets" rows="4" required dir="ltr" spellcheck="false"></textarea>
             </div>
-            <div class="actions"><button type="submit" class="btn"><?= $e($t('schedule.create')) ?></button></div>
+            <div class="actions"><button type="submit" class="btn"<?= $disabled($canEdit) ?>><?= $e($t('schedule.create')) ?></button></div>
           </fieldset>
         </form>
       </div>
