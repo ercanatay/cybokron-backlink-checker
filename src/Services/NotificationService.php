@@ -10,12 +10,22 @@ use BacklinkChecker\Security\SsrfGuard;
 
 final class NotificationService
 {
+    /** @var callable(string, string, string, string): bool */
+    private $mailer;
+
+    /**
+     * @param (callable(string, string, string, string): bool)|null $mailer
+     *        Receives destination, subject, body and headers; defaults to PHP mail().
+     */
     public function __construct(
         private readonly Database $db,
         private readonly Config $config,
         private readonly HttpClient $http,
-        private readonly QueueService $queue
+        private readonly QueueService $queue,
+        ?callable $mailer = null
     ) {
+        $this->mailer = $mailer ?? static fn(string $to, string $subject, string $body, string $headers): bool
+            => function_exists('mail') && @mail($to, $subject, $body, $headers);
     }
 
     /**
@@ -61,7 +71,6 @@ final class NotificationService
                 $this->queue->enqueue('webhook.deliver', [
                     'notification_id' => (int) $notification['id'],
                     'payload' => $payload,
-                    'attempt' => 1,
                 ]);
             }
         }
@@ -85,9 +94,7 @@ final class NotificationService
             . "\nProcessed: " . ($payload['scan']['processed_targets'] ?? 0) . "/" . ($payload['scan']['total_targets'] ?? 0)
             . "\nFinished: " . ($payload['scan']['finished_at'] ?? '');
 
-        if (function_exists('mail')) {
-            @mail($destination, $subject, $body, 'From: ' . $from);
-        }
+        ($this->mailer)($destination, $subject, $body, 'From: ' . $from);
     }
 
     /**

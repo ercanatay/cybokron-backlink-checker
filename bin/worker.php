@@ -7,7 +7,6 @@ require_once __DIR__ . '/../bootstrap/app.php';
 
 $app = backlink_checker_app();
 $queue = $app->queue();
-$db = $app->db();
 $logger = $app->logger();
 
 $iterations = (int) ($argv[1] ?? 0);
@@ -50,16 +49,12 @@ while (true) {
         }
 
         if ((string) $job['type'] === 'webhook.deliver') {
-            $notificationId = (int) ($payload['notification_id'] ?? 0);
-            $attempt = (int) ($payload['attempt'] ?? 1);
-
-            $notification = $db->fetchOne('SELECT * FROM notifications WHERE id = ?', [$notificationId]);
-            if ($notification === null) {
+            $result = $app->webhooks()->deliverJob($job, $payload);
+            if ($result === null) {
                 $queue->complete((int) $job['id']);
                 continue;
             }
 
-            $result = $app->webhooks()->deliver($notification, is_array($payload['payload'] ?? null) ? $payload['payload'] : [], $attempt);
             if ($result['success']) {
                 $queue->complete((int) $job['id']);
             } else {
