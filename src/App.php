@@ -34,6 +34,7 @@ use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\BacklinkAnalyzerService;
 use BacklinkChecker\Services\ExportService;
 use BacklinkChecker\Services\HttpClient;
+use BacklinkChecker\Services\LoginService;
 use BacklinkChecker\Services\NotificationService;
 use BacklinkChecker\Services\ProjectService;
 use BacklinkChecker\Services\ProviderCacheService;
@@ -48,6 +49,7 @@ use BacklinkChecker\Services\TokenAuthService;
 use BacklinkChecker\Services\UpdaterService;
 use BacklinkChecker\Services\WebhookService;
 use BacklinkChecker\Support\PrivateFiles;
+use BacklinkChecker\Support\Uuid;
 use BacklinkChecker\Support\ViewFormatter;
 use BacklinkChecker\Support\ViewRenderer;
 
@@ -62,6 +64,7 @@ final class App
     private Responder $responder;
     private RateLimiter $rateLimiter;
     private AuthService $auth;
+    private AuditService $audit;
     private WebController $web;
     private ApiController $api;
     private ProjectService $projectService;
@@ -107,6 +110,7 @@ final class App
         $settings = new SettingsService($this->db);
         $telemetry = new TelemetryService($this->config, $this->db);
         $audit = new AuditService($this->db);
+        $login = new LoginService($auth, $audit);
         $updater = new UpdaterService($this->config, $this->db, $settings, $queue, $this->logger, $this->rootPath);
 
         $projectService = new ProjectService($this->db, $normalizer);
@@ -162,6 +166,7 @@ final class App
             $this->db,
             $this->session,
             $auth,
+            $login,
             $projectService,
             $scanService,
             $exports,
@@ -174,11 +179,12 @@ final class App
             $translator,
             $viewRenderer,
             $updater,
-            $retention
+            $retention,
+            $this->rateLimiter
         );
 
         $this->api = new ApiController(
-            $auth,
+            $login,
             $tokenService,
             $tokenAuth,
             $projectService,
@@ -195,6 +201,7 @@ final class App
 
         $this->responder = new Responder();
 
+        $this->audit = $audit;
         $this->projectService = $projectService;
         $this->scanService = $scanService;
         $this->queue = $queue;
@@ -209,7 +216,12 @@ final class App
     {
         $request = $request ?? Request::fromGlobals();
         $request = $request->withServer($this->proxies->apply($request->server));
-        $correlationId = $request->header('X-Correlation-Id') ?: \BacklinkChecker\Support\Uuid::v4();
+        $correlationId = (string) $request->header('X-Correlation-Id');
+        // The id ends up in logs, headers and pages, so a caller may only choose a plain one.
+        if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $correlationId) !== 1) {
+            $correlationId = Uuid::v4();
+        }
+        $this->audit->setRequest($request, $correlationId);
 
         // Buffered output cannot send the headers early, and headers set first survive a fatal error in a handler.
         ob_start();
@@ -242,7 +254,7 @@ final class App
 
             // The limit belongs to the matched route, so no spelling of the address can avoid it.
             if (($matched['rate_limit'] ?? null) === 'login') {
-                if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900)) {
+                if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900, $this->logLimit('login'))) {
                     if ($isApi) {
                         $this->emitJsonError('rate_limited', 'Too many login attempts', 429, $correlationId);
                     } else {
@@ -250,7 +262,7 @@ final class App
                     }
                     return;
                 }
-            } elseif ($isApi && !$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60)) {
+            } elseif ($isApi && !$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60, $this->logLimit('api'))) {
                 $this->emitJsonError('rate_limited', 'Too many API requests', 429, $correlationId);
                 return;
             }
@@ -341,6 +353,11 @@ final class App
     public function retention(): RetentionService
     {
         return $this->retentionService;
+    }
+
+    public function audit(): AuditService
+    {
+        return $this->audit;
     }
 
     public function auth(): AuthService
@@ -435,6 +452,11 @@ final class App
 
         // Operational route
         $this->router->add('GET', '/health', fn(Request $r, array $p = []) => Response::json(['status' => 'ok', 'time' => gmdate('c')]));
+    }
+
+    private function logLimit(string $limit): \Closure
+    {
+        return fn () => $this->audit->log(null, 'rate_limit.exceeded', null, null, ['limit' => $limit]);
     }
 
     /**

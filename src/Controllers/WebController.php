@@ -8,6 +8,7 @@ use BacklinkChecker\Database\Database;
 use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Exceptions\ValidationException;
 use BacklinkChecker\Http\Authz;
+use BacklinkChecker\Http\RateLimiter;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Http\SessionManager;
@@ -17,6 +18,7 @@ use BacklinkChecker\Security\TokenService;
 use BacklinkChecker\Services\AuditService;
 use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\ExportService;
+use BacklinkChecker\Services\LoginService;
 use BacklinkChecker\Services\ProjectService;
 use BacklinkChecker\Services\RetentionService;
 use BacklinkChecker\Services\SavedViewService;
@@ -30,10 +32,14 @@ use BacklinkChecker\Support\ViewRenderer;
 
 final class WebController
 {
+    /** Members that one user may add per hour. More would be a search for accounts. */
+    private const MEMBER_LIMIT = 30;
+
     public function __construct(
         private readonly Database $db,
         private readonly SessionManager $session,
         private readonly AuthService $auth,
+        private readonly LoginService $login,
         private readonly ProjectService $projects,
         private readonly ScanService $scans,
         private readonly ExportService $exports,
@@ -46,7 +52,8 @@ final class WebController
         private readonly Translator $translator,
         private readonly ViewRenderer $views,
         private readonly UpdaterService $updater,
-        private readonly RetentionService $retention
+        private readonly RetentionService $retention,
+        private readonly RateLimiter $rateLimiter
     ) {
     }
 
@@ -71,13 +78,13 @@ final class WebController
         $email = trim($input->string('email'));
         $password = $input->string('password');
 
-        $user = $this->auth->authenticate($email, $password);
+        $user = $this->login->attempt($email, $password);
         if ($user === null) {
             return Response::html($this->render('login', ['error' => $this->t('auth.failed')]), 401);
         }
 
         $this->session->login($user);
-        $this->audit->log((int) $user['id'], 'auth.login', 'user', (string) $user['id'], [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'auth.login', 'user', (string) $user['id']);
 
         return Response::redirect('/dashboard');
     }
@@ -88,7 +95,7 @@ final class WebController
 
         $user = $this->session->user();
         if ($user !== null) {
-            $this->audit->log((int) $user['id'], 'auth.logout', 'user', (string) $user['id'], [], $request->ip(), $request->userAgent());
+            $this->audit->log((int) $user['id'], 'auth.logout', 'user', (string) $user['id']);
         }
 
         $this->session->logout();
@@ -165,7 +172,6 @@ final class WebController
                 'schedule:validation.timezone' => 'schedule-timezone',
                 'validation.channel' => 'notification-channel',
                 'validation.secret' => 'notification-secret',
-                'validation.user_not_found' => 'member-email',
                 default => null,
             },
         ]));
@@ -190,14 +196,19 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
+        $userId = (int) $user['id'];
+        $logLimit = fn () => $this->audit->log($userId, 'rate_limit.exceeded', 'project', (string) $projectId, ['limit' => 'members']);
+        if (!$this->rateLimiter->hit('members:' . $userId, self::MEMBER_LIMIT, 3600, $logLimit)) {
+            $this->flash('error', $this->t('errors.too_many_requests'));
+
+            return Response::redirect('/projects/' . $projectId);
+        }
+
         try {
-            $this->projects->addOrUpdateMember(
-                $projectId,
-                $input->string('email'),
-                $input->string('role', 'viewer')
-            );
-            $this->audit->log((int) $user['id'], 'project.member.upsert', 'project', (string) $projectId);
-            $this->flash('success', $this->t('flash.member_updated'));
+            $change = $this->projects->addOrUpdateMember($projectId, $input->string('email'), $input->string('role', 'viewer'));
+            $this->audit->log($userId, 'project.member.upsert', 'project', (string) $projectId, $change ?? ['member_id' => null]);
+            // The same message without an account: the form must not tell which addresses have one.
+            $this->flash('success', $this->t('flash.member_saved'));
         } catch (ValidationException $e) {
             $this->flashValidation($e);
         }
@@ -224,8 +235,8 @@ final class WebController
         }
 
         try {
-            $this->projects->removeMember($projectId, $request->input()->string('email'));
-            $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, [], $request->ip(), $request->userAgent());
+            $memberId = $this->projects->removeMember($projectId, $request->input()->string('email'));
+            $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, ['member_id' => $memberId]);
             $this->flash('success', $this->t('flash.member_updated'));
         } catch (ValidationException $e) {
             $this->flash('error', $this->validationMessage($e));
@@ -262,6 +273,12 @@ final class WebController
                 $input->string('destination'),
                 $input->string('secret')
             );
+            $this->audit->log((int) $user['id'], 'notification.create', 'notification', (string) $notification['id'], [
+                'project_id' => $projectId,
+                'channel' => strtolower(trim($input->string('channel'))),
+                // Without the path, which works like a password.
+                'destination' => ViewFormatter::maskDestination($input->string('destination')),
+            ]);
             $this->flash('success', $this->t('flash.notification_added'));
             // The project page shows it once; nobody can read it again later.
             $_SESSION['new_webhook_secret'] = $notification['new_secret'];
@@ -402,6 +419,7 @@ final class WebController
 
         try {
             $exportId = $this->exports->requestExport((int) $scan['id'], (int) $project['id'], (int) $user['id'], $format);
+            $this->audit->log((int) $user['id'], 'export.create', 'export', (string) $exportId, ['scan_id' => $scanId, 'format' => $format]);
         } catch (ValidationException) {
             return Response::html($this->renderError(422, $this->t('errors.invalid_input'), $this->t('errors.title_500')), 422);
         }
@@ -431,6 +449,7 @@ final class WebController
             default => 'text/csv; charset=utf-8',
         };
 
+        $this->audit->log((int) $user['id'], 'export.download', 'export', (string) $exportId, ['scan_id' => (int) $export['scan_id']]);
         $filename = basename($filePath);
 
         return new Response(
@@ -495,7 +514,7 @@ final class WebController
         $targets = $input->lines('targets');
 
         try {
-            $this->schedules->create(
+            $scheduleId = $this->schedules->create(
                 $projectId,
                 (int) $user['id'],
                 $input->string('name', 'Scheduled Scan'),
@@ -504,6 +523,7 @@ final class WebController
                 $input->string('rrule', 'FREQ=HOURLY;INTERVAL=24'),
                 $input->string('timezone', 'UTC')
             );
+            $this->audit->log((int) $user['id'], 'schedule.create', 'schedule', (string) $scheduleId, ['project_id' => $projectId]);
             $this->flash('success', $this->t('flash.schedule_created'));
         } catch (ValidationException $e) {
             $this->flashValidation($e, 'schedule');
@@ -528,7 +548,7 @@ final class WebController
             $this->flash('error', $this->validationMessage($e));
             return Response::redirect('/dashboard');
         }
-        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], ['scopes' => $scopes]);
 
         // The dashboard shows it once, together with the success message.
         $_SESSION['new_token'] = $token['plain'];
@@ -561,8 +581,13 @@ final class WebController
                 return Response::redirect('/dashboard');
             }
 
+            $values = fn (): array => ['telemetry' => (bool) ($this->settings->get('telemetry.enabled')['enabled'] ?? false), 'retention_days' => $this->retention->days()];
+            $before = $values();
             $this->settings->set('telemetry.enabled', ['enabled' => $telemetryEnabled]);
             $this->retention->setDays($days);
+            if ($values() !== $before) {
+                $this->audit->log((int) $user['id'], 'settings.update', 'settings', null, ['before' => $before, 'after' => $values()]);
+            }
         }
 
         $this->flash('success', $this->t('settings.saved'));
@@ -584,7 +609,7 @@ final class WebController
             return Response::redirect('/dashboard');
         }
 
-        $this->audit->log((int) $user['id'], 'updater.check.requested', 'updater', (string) $jobId, [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'updater.check.requested', 'updater', (string) $jobId);
         $this->flash('success', $this->t('updater.check_enqueued'));
 
         return Response::redirect('/dashboard');
@@ -604,7 +629,7 @@ final class WebController
             return Response::redirect('/dashboard');
         }
 
-        $this->audit->log((int) $user['id'], 'updater.apply.requested', 'updater', (string) $jobId, [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'updater.apply.requested', 'updater', (string) $jobId, ['commit' => $request->input()->string('commit')]);
         $this->flash('success', $this->t('updater.apply_enqueued'));
 
         return Response::redirect('/dashboard');

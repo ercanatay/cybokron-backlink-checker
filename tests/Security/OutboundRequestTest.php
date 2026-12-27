@@ -10,6 +10,7 @@ use BacklinkChecker\Http\Request;
 use BacklinkChecker\Logging\JsonLogger;
 use BacklinkChecker\Security\PasswordHasher;
 use BacklinkChecker\Security\TokenService;
+use BacklinkChecker\Services\AuditService;
 use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\CurlTransport;
 use BacklinkChecker\Services\HttpClient;
@@ -140,8 +141,8 @@ return static function (TestRunner $t): void {
         $args = [];
         foreach ((new ReflectionMethod(ApiController::class, '__construct'))->getParameters() as $parameter) {
             $args[] = match ($type = $parameter->getType()->getName()) {
-                AuthService::class => $auth,
                 TokenService::class => $tokens,
+                AuditService::class => new AuditService($db),
                 TokenAuthService::class => new TokenAuthService($tokens, $auth),
                 WebhookService::class => new WebhookService(new HttpClient($config, $transport), $db, $config),
                 Database::class => $db,

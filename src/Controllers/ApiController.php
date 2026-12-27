@@ -10,19 +10,20 @@ use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Security\TokenService;
 use BacklinkChecker\Services\AuditService;
-use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\ExportService;
+use BacklinkChecker\Services\LoginService;
 use BacklinkChecker\Services\ProjectService;
 use BacklinkChecker\Services\ScanService;
 use BacklinkChecker\Services\ScheduleService;
 use BacklinkChecker\Exceptions\ValidationException;
 use BacklinkChecker\Services\TokenAuthService;
 use BacklinkChecker\Services\WebhookService;
+use BacklinkChecker\Support\ViewFormatter;
 
 final class ApiController
 {
     public function __construct(
-        private readonly AuthService $auth,
+        private readonly LoginService $login,
         private readonly TokenService $tokens,
         private readonly TokenAuthService $tokenAuth,
         private readonly ProjectService $projects,
@@ -43,7 +44,7 @@ final class ApiController
         $name = $input->string('token_name', 'API Token');
         $scopes = $input->lines('scopes');
 
-        $user = $this->auth->authenticate($email, $password);
+        $user = $this->login->attempt($email, $password);
         if ($user === null) {
             return $this->error('auth_failed', 'Invalid credentials', 401);
         }
@@ -53,7 +54,7 @@ final class ApiController
         } catch (ValidationException $e) {
             return $this->error('validation_error', $e->getMessage(), 422);
         }
-        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], ['scopes' => $scopes]);
 
         return Response::json([
             'token' => $token['plain'],
@@ -74,7 +75,7 @@ final class ApiController
     {
         $user = $this->requireTokenUser($request, []);
 
-        return $this->revoke($request, (int) $user['id'], (int) $user['token']['id']);
+        return $this->revoke($user, (int) $user['token']['id']);
     }
 
     public function listTokens(Request $request): Response
@@ -91,7 +92,7 @@ final class ApiController
     {
         $user = $this->requireTokenUser($request, ['tokens:manage']);
 
-        return $this->revoke($request, (int) $user['id'], (int) ($params['tokenId'] ?? 0));
+        return $this->revoke($user, (int) ($params['tokenId'] ?? 0));
     }
 
     /**
@@ -107,11 +108,11 @@ final class ApiController
         }
 
         try {
-            $this->projects->removeMember($projectId, $request->input()->string('email'));
+            $memberId = $this->projects->removeMember($projectId, $request->input()->string('email'));
         } catch (ValidationException $e) {
             return $this->error('validation_error', $e->getMessage(), 422);
         }
-        $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, [], $request->ip(), $request->userAgent());
+        $this->audit($user, 'project.member.remove', 'project', $projectId, ['member_id' => $memberId]);
 
         return Response::json(['status' => 'removed']);
     }
@@ -126,6 +127,7 @@ final class ApiController
 
         try {
             $projectId = $this->projects->create((int) $user['id'], $name, $rootDomain, $description);
+            $this->audit($user, 'project.create', 'project', $projectId);
 
             return Response::json(['project_id' => $projectId], 201);
         } catch (ValidationException $e) {
@@ -155,6 +157,7 @@ final class ApiController
 
         try {
             $scanId = $this->scans->createScan($projectId, (int) $user['id'], $rootDomain, $urls, $provider);
+            $this->audit($user, 'scan.create', 'scan', $scanId, ['project_id' => $projectId]);
 
             return Response::json(['scan_id' => $scanId], 202);
         } catch (ValidationException $e) {
@@ -238,6 +241,7 @@ final class ApiController
         }
 
         $this->scans->cancelScan($scanId);
+        $this->audit($user, 'scan.cancel', 'scan', $scanId);
 
         return Response::json(['status' => 'cancelled']);
     }
@@ -264,6 +268,7 @@ final class ApiController
 
         try {
             $scheduleId = $this->schedules->create($projectId, (int) $user['id'], $name, $rootDomain, $targets, $rrule, $timezone);
+            $this->audit($user, 'schedule.create', 'schedule', $scheduleId, ['project_id' => $projectId]);
 
             return Response::json(['schedule_id' => $scheduleId], 201);
         } catch (ValidationException $e) {
@@ -297,6 +302,8 @@ final class ApiController
             default => 'text/csv; charset=utf-8',
         };
 
+        $this->audit($user, 'export.download', 'export', $exportId, ['scan_id' => (int) $export['scan_id']]);
+
         return new Response(200, (string) file_get_contents($filePath), [
             'Content-Type' => $mime,
             'Content-Disposition' => 'attachment; filename="' . basename($filePath) . '"',
@@ -305,7 +312,7 @@ final class ApiController
 
     public function testWebhook(Request $request): Response
     {
-        $this->requireTokenUser($request, ['webhooks:test']);
+        $user = $this->requireTokenUser($request, ['webhooks:test']);
         $input = $request->input();
 
         $notification = [
@@ -322,6 +329,11 @@ final class ApiController
             'event' => 'webhook.test',
             'timestamp' => gmdate('c'),
             'scan' => ['id' => 0, 'project_id' => 0, 'status' => 'test'],
+        ]);
+
+        $this->audit($user, 'webhook.test', 'webhook', null, [
+            'destination' => ViewFormatter::maskDestination($notification['destination']),
+            'status_code' => $result['status_code'],
         ]);
 
         // The answer of the target stays on the server; it could come from a service the caller cannot reach.
@@ -345,14 +357,26 @@ final class ApiController
         return $user;
     }
 
-    private function revoke(Request $request, int $userId, int $tokenId): Response
+    /**
+     * @param array<string, mixed> $user Owner of the token that was used for the request
+     */
+    private function revoke(array $user, int $tokenId): Response
     {
-        if (!$this->tokens->revoke($tokenId, $userId)) {
+        if (!$this->tokens->revoke($tokenId, (int) $user['id'])) {
             return $this->error('not_found', 'Token not found', 404);
         }
-        $this->audit->log($userId, 'token.revoke', 'token', (string) $tokenId, [], $request->ip(), $request->userAgent());
+        $this->audit($user, 'token.revoke', 'token', $tokenId);
 
         return Response::json(['status' => 'revoked']);
+    }
+
+    /**
+     * @param array<string, mixed> $user Owner of the token that was used for the request
+     * @param array<string, mixed> $metadata
+     */
+    private function audit(array $user, string $action, string $targetType, ?int $targetId, array $metadata = []): void
+    {
+        $this->audit->log((int) $user['id'], $action, $targetType, $targetId === null ? null : (string) $targetId, $metadata + ['token_id' => (int) $user['token']['id']]);
     }
 
     private function error(string $code, string $message, int $status): Response

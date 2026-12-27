@@ -25,4 +25,5 @@ if (!$done) {
     fwrite(STDERR, "Schedule #{$id} does not exist.\n");
     exit(1);
 }
+$app->audit()->log(null, 'schedule.' . $command, 'schedule', (string) $id);
 echo "Schedule #{$id}: {$command} done.\n";

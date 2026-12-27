@@ -84,16 +84,21 @@ final class ProjectService
         );
     }
 
-    public function addOrUpdateMember(int $projectId, string $email, string $role): void
+    /**
+     * @return array{member_id: int, role: string, previous_role: string|null}|null null if there is no account with this address
+     * @throws ValidationException if the only admin would lose the role
+     */
+    public function addOrUpdateMember(int $projectId, string $email, string $role): ?array
     {
         $email = trim(strtolower($email));
         $role = in_array($role, ['admin', 'editor', 'viewer'], true) ? $role : 'viewer';
 
         $user = $this->db->fetchOne('SELECT id FROM users WHERE email = ?', [$email]);
         if ($user === null) {
-            throw new ValidationException('User email not found', ['message_key' => 'validation.user_not_found']);
+            return null;
         }
 
+        $previous = $this->db->fetchOne('SELECT role FROM project_members WHERE project_id = ? AND user_id = ?', [$projectId, $user['id']]);
         if ($role !== 'admin') {
             $this->requireOtherAdmin($projectId, (int) $user['id']);
         }
@@ -103,12 +108,15 @@ final class ProjectService
             . 'ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role',
             [$projectId, $user['id'], $role, gmdate('c')]
         );
+
+        return ['member_id' => (int) $user['id'], 'role' => $role, 'previous_role' => $previous === null ? null : (string) $previous['role']];
     }
 
     /**
+     * @return int Id of the user
      * @throws ValidationException if the user is no member or the only admin
      */
-    public function removeMember(int $projectId, string $email): void
+    public function removeMember(int $projectId, string $email): int
     {
         $member = $this->db->fetchOne(
             'SELECT u.id FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ? AND u.email = ?',
@@ -120,6 +128,8 @@ final class ProjectService
 
         $this->requireOtherAdmin($projectId, (int) $member['id']);
         $this->db->execute('DELETE FROM project_members WHERE project_id = ? AND user_id = ?', [$projectId, $member['id']]);
+
+        return (int) $member['id'];
     }
 
     /**

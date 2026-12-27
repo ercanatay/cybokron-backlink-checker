@@ -45,4 +45,4 @@ if ($command === 'rotate-secret') {
     echo "Notification #{$id} deleted.\n";
 }
 
-$app->logger()->info('notification.' . $command, ['notification_id' => $id]);
+$app->audit()->log(null, 'notification.' . $command, 'notification', (string) $id);

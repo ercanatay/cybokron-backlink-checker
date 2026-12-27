@@ -70,8 +70,9 @@ return static function (TestRunner $t): void {
             $base = '/projects/' . $projectId;
             $email = (string) $app->db()->fetchOne('SELECT email FROM users ORDER BY id LIMIT 1')['email'];
             $cases = [
-                [$base . '/members', ['email' => $email, 'role' => 'admin'], 'success', 'Üye güncellendi'],
-                [$base . '/members', ['email' => 'nobody@example.com'], 'error', 'Bu e-posta adresine sahip bir kullanıcı bulunamadı'],
+                [$base . '/members', ['email' => $email, 'role' => 'admin'], 'success', 'Bu e-postaya sahip bir hesap varsa, artık projede bu role sahip.'],
+                [$base . '/members', ['email' => 'nobody@example.com'], 'success', 'Bu e-postaya sahip bir hesap varsa, artık projede bu role sahip.'],
+                [$base . '/members/remove', ['email' => 'nobody@example.com'], 'error', 'Bu e-posta adresine sahip bir kullanıcı bulunamadı'],
                 [$base . '/notifications', ['channel' => 'email', 'destination' => 'a@example.com'], 'success', 'Bildirim eklendi'],
                 [$base . '/notifications', ['channel' => 'sms', 'destination' => '1'], 'error', 'Geçersiz bildirim kanalı'],
                 [$base . '/scans', ['urls' => 'https://example.org/a'], 'success', 'Tarama kuyruğa alındı'],
