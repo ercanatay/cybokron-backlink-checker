@@ -33,37 +33,36 @@ final class AuthService
      */
     public function bootstrapDefaults(): void
     {
-        $existingRoles = $this->db->fetchAll('SELECT name FROM roles');
-        if ($existingRoles === []) {
-            foreach (['admin', 'editor', 'viewer'] as $role) {
-                $this->db->execute('INSERT INTO roles(name, created_at) VALUES (?, ?)', [$role, gmdate('c')]);
-            }
-        }
-
-        $count = $this->db->fetchOne('SELECT COUNT(*) AS c FROM users');
-        if ((int) ($count['c'] ?? 0) > 0) {
+        $hasUsers = fn (): bool => $this->db->fetchOne('SELECT id FROM users LIMIT 1') !== null;
+        if ($this->db->fetchOne('SELECT id FROM roles LIMIT 1') !== null && $hasUsers()) {
             return;
         }
 
         $email = strtolower(trim($this->config->string('BOOTSTRAP_ADMIN_EMAIL', 'admin@example.com')));
         $name = $this->config->string('BOOTSTRAP_ADMIN_NAME', 'Administrator');
         $password = $this->config->string('BOOTSTRAP_ADMIN_PASSWORD');
-        $problem = self::passwordProblem($password);
+        $problem = $hasUsers() ? null : self::passwordProblem($password);
         if ($problem !== null) {
             throw new ConfigurationException('No administrator was created: BOOTSTRAP_ADMIN_PASSWORD ' . $problem . '. Set it in .env and try again.');
         }
 
-        $this->db->transaction(function () use ($email, $name, $password): void {
+        $this->db->transaction(function () use ($hasUsers, $email, $name, $password): void {
+            // Writes first: a process that starts at the same time waits here and then finds the account.
+            foreach (['admin', 'editor', 'viewer'] as $role) {
+                $this->db->execute('INSERT OR IGNORE INTO roles(name, created_at) VALUES (?, ?)', [$role, gmdate('c')]);
+            }
+            if ($hasUsers()) {
+                return;
+            }
+
             $this->db->execute(
                 'INSERT INTO users(email, password_hash, display_name, locale, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
                 [$email, $this->hasher->hash($password), $name, $this->config->string('APP_DEFAULT_LOCALE', 'en-US'), gmdate('c'), gmdate('c')]
             );
-            $userId = $this->db->lastInsertId();
-
-            $adminRole = $this->db->fetchOne('SELECT id FROM roles WHERE name = ?', ['admin']);
-            if ($adminRole !== null) {
-                $this->db->execute('INSERT INTO user_roles(user_id, role_id, created_at) VALUES (?, ?, ?)', [$userId, $adminRole['id'], gmdate('c')]);
-            }
+            $this->db->execute(
+                "INSERT INTO user_roles(user_id, role_id, created_at) SELECT ?, id, ? FROM roles WHERE name = 'admin'",
+                [$this->db->lastInsertId(), gmdate('c')]
+            );
         });
     }
 

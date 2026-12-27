@@ -202,24 +202,35 @@ return static function (TestRunner $t): void {
         }
     });
 
-    $t->test('processes that start together apply a migration once', static function () use ($t, $root): void {
-        $dir = sys_get_temp_dir() . '/backlink_checker_migrate_' . uniqid('', true);
-        $db = new Database($dir . '/app.sqlite');
-        // A database of version 2.2.0, with an account.
-        $db->execute('CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
-        $db->pdo()->exec((string) file_get_contents($root . '/migrations/001_init.sql'));
-        $db->execute("INSERT INTO schema_migrations VALUES ('001_init.sql', '2026-01-01')");
-        $db->execute("INSERT INTO users(email, password_hash, display_name, created_at, updated_at) VALUES ('a@example.com', 'x', 'A', '2026-01-01', '2026-01-01')");
+    $t->test('processes that start together set up the database once', static function () use ($t, $root): void {
+        $startAll = static function (string $dir) use ($t, $root): Database {
+            $processes = [];
+            for ($i = 0; $i < 6; $i++) {
+                $processes[] = [proc_open([PHP_BINARY, $root . '/bin/migrate.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['DB_PATH' => $dir . '/app.sqlite', 'LOG_PATH' => $dir . '/app.log'] + getenv()), $pipes];
+            }
+            foreach ($processes as [$process, $pipes]) {
+                $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+                $t->assertSame(0, proc_close($process), $output);
+            }
 
-        $processes = [];
-        for ($i = 0; $i < 6; $i++) {
-            $processes[] = [proc_open([PHP_BINARY, $root . '/bin/migrate.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['DB_PATH' => $dir . '/app.sqlite', 'LOG_PATH' => $dir . '/app.log'] + getenv()), $pipes];
-        }
-        foreach ($processes as [$process, $pipes]) {
-            $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-            $t->assertSame(0, proc_close($process), $output);
-        }
+            return new Database($dir . '/app.sqlite');
+        };
+
+        // A database of version 2.2.0, with an account.
+        $dir = sys_get_temp_dir() . '/backlink_checker_migrate_' . uniqid('', true);
+        $old = new Database($dir . '/app.sqlite');
+        $old->execute('CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+        $old->pdo()->exec((string) file_get_contents($root . '/migrations/001_init.sql'));
+        $old->execute("INSERT INTO schema_migrations VALUES ('001_init.sql', '2026-01-01')");
+        $old->execute("INSERT INTO users(email, password_hash, display_name, created_at, updated_at) VALUES ('a@example.com', 'x', 'A', '2026-01-01', '2026-01-01')");
+        $db = $startAll($dir);
         $t->assertSame(1, substr_count((string) file_get_contents($dir . '/app.log'), 'migration_applied'));
-        $t->assertSame(0, (int) $db->fetchOne('SELECT session_version FROM users')['session_version']);
+        $t->assertSame([['email' => 'a@example.com', 'session_version' => 0]], $db->fetchAll('SELECT email, session_version FROM users'));
+
+        // An existing file without accounts.
+        $dir = sys_get_temp_dir() . '/backlink_checker_bootstrap_' . uniqid('', true);
+        new Database($dir . '/app.sqlite');
+        $db = $startAll($dir);
+        $t->assertSame([1, 3, 1], array_map(static fn (string $table): int => (int) $db->fetchOne('SELECT COUNT(*) AS c FROM ' . $table)['c'], ['users', 'roles', 'user_roles']));
     });
 };
