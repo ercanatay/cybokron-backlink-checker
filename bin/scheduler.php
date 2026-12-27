@@ -6,31 +6,15 @@ declare(strict_types=1);
 require_once __DIR__ . '/../bootstrap/app.php';
 
 $app = backlink_checker_app();
-$schedules = $app->schedules()->dueSchedules();
-$updaterJobId = $app->updater()->enqueuePeriodicCheckIfDue();
+$summary = $app->schedules()->runDue($app->scans(), $app->logger());
 
-$processed = 0;
-foreach ($schedules as $schedule) {
-    $targets = json_decode((string) $schedule['targets_json'], true);
-    if (!is_array($targets)) {
-        $targets = [];
-    }
-
-    try {
-        $scanId = $app->scans()->createScan(
-            (int) $schedule['project_id'],
-            (int) $schedule['created_by'],
-            (string) $schedule['root_domain'],
-            array_map(static fn($v): string => (string) $v, $targets),
-            'moz'
-        );
-
-        $app->schedules()->markRun((int) $schedule['id'], $scanId, 'scheduled');
-        $processed++;
-    } catch (Throwable $e) {
-        $app->schedules()->markRun((int) $schedule['id'], 0, 'failed', $e->getMessage());
-    }
+try {
+    $updaterJobId = $app->updater()->enqueuePeriodicCheckIfDue();
+    $updaterMessage = $updaterJobId !== null ? ('updater check queued (job #' . $updaterJobId . ')') : 'updater check not queued';
+} catch (Throwable $e) {
+    $app->logger()->error('updater.check.not_queued', ['error' => $e->getMessage()]);
+    $updaterMessage = 'updater check failed';
 }
 
-$updaterMessage = $updaterJobId !== null ? ('updater check queued (job #' . $updaterJobId . ')') : 'updater check not queued';
-echo "Scheduler processed {$processed} schedule(s); {$updaterMessage}.\n";
+$failedMessage = $summary['failed'] > 0 ? ", {$summary['failed']} failed (see the log)" : '';
+echo "Scheduler processed {$summary['processed']} schedule(s){$failedMessage}; {$updaterMessage}.\n";

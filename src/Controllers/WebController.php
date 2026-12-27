@@ -138,6 +138,7 @@ final class WebController
         $savedViews = $this->savedViews->listForUser((int) $user['id'], $projectId);
         $schedules = $this->schedules->listByProject($projectId);
         $flash = $this->pullFlash();
+
         // The forms only explain these rules; every POST action checks them again.
         return Response::html($this->render('project', [
             'project' => $project,
@@ -152,7 +153,10 @@ final class WebController
             'errorField' => match ($flash['key'] ?? null) {
                 'validation.root_domain' => 'scan-root-domain',
                 'validation.urls_required', 'validation.urls_limit' => 'scan-urls',
-                'validation.rrule' => 'schedule-rrule',
+                'schedule:validation.root_domain' => 'schedule-root-domain',
+                'schedule:validation.urls_required', 'schedule:validation.urls_limit' => 'schedule-targets',
+                'schedule:validation.rrule' => 'schedule-rrule',
+                'schedule:validation.timezone' => 'schedule-timezone',
                 'validation.channel' => 'notification-channel',
                 'validation.user_not_found' => 'member-email',
                 default => null,
@@ -463,7 +467,7 @@ final class WebController
             );
             $this->flash('success', $this->t('flash.schedule_created'));
         } catch (ValidationException $e) {
-            $this->flashValidation($e);
+            $this->flashValidation($e, 'schedule');
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -656,11 +660,14 @@ final class WebController
 
     /**
      * Error message for the next page, with the key that tells it which field to mark.
+     *
+     * @param string|null $form Needed when another form on the page has a field with the same rule
      */
-    private function flashValidation(ValidationException $e): void
+    private function flashValidation(ValidationException $e, ?string $form = null): void
     {
         $this->flash('error', $this->validationMessage($e));
-        $_SESSION['_flash_key'] = $e->details()['message_key'] ?? null;
+        $key = $e->details()['message_key'] ?? null;
+        $_SESSION['_flash_key'] = $form === null || $key === null ? $key : $form . ':' . $key;
     }
 
     /**

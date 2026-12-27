@@ -149,6 +149,9 @@ return static function (TestRunner $t): void {
             ['scans', ['urls' => ''], 'scan-urls', 'At least one valid URL is required'],
             ['scans', ['urls' => 'https://example.org/a', 'root_domain' => ''], 'scan-root-domain', 'Invalid root domain'],
             ['schedules', ['name' => 'S', 'rrule' => 'FREQ=DAILY'], 'schedule-rrule', 'Unsupported RRULE'],
+            ['schedules', ['name' => 'S', 'timezone' => 'Mars/Base', 'targets' => 'https://example.org/a'], 'schedule-timezone', 'Invalid time zone'],
+            ['schedules', ['name' => 'S', 'targets' => ' '], 'schedule-targets', 'At least one valid URL is required'],
+            ['schedules', ['name' => 'S', 'targets' => 'https://example.org/a', 'root_domain' => ''], 'schedule-root-domain', 'Invalid root domain'],
             ['notifications', ['channel' => 'sms', 'destination' => '1'], 'notification-channel', 'Invalid notification channel'],
             ['members', ['email' => 'nobody@example.com'], 'member-email', 'User email not found'],
         ];

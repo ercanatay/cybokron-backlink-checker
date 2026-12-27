@@ -5,7 +5,7 @@ declare(strict_types=1);
 /**
  * Handles one web request with its own process, database and session.
  *
- * @param array<string, mixed> $options method, session, post, csrf, server, sql, query, env, errorTemplate
+ * @param array<string, mixed> $options method, session, post, csrf, server, sql, query, env, errorTemplate, templates (replacements by file name)
  * @return array{status: int, body: string, session: array<string, mixed>, rows: array<int, array<string, mixed>>, log: string} rows holds the result of query after the request
  */
 return static function (string $path, array $options = []): array {
@@ -19,6 +19,16 @@ return static function (string $path, array $options = []): array {
         symlink($root . '/migrations', $dir . '/migrations');
         symlink($root . '/resources', $dir . '/resources');
         file_put_contents($dir . '/templates/error.php', $options['errorTemplate']);
+    }
+    if (isset($options['templates'])) {
+        $appRoot = $dir;
+        rmdir($dir . '/templates/partials');
+        foreach (['migrations', 'resources', 'templates/partials', 'templates/error.php'] as $link) {
+            symlink($root . '/' . $link, $dir . '/' . $link);
+        }
+        foreach ($options['templates'] as $name => $content) {
+            file_put_contents($dir . '/templates/' . $name, $content);
+        }
     }
 
     $env = ($options['env'] ?? []) + [
@@ -61,7 +71,8 @@ return static function (string $path, array $options = []): array {
     } finally {
         @unlink($dir . '/migrations');
         @unlink($dir . '/resources');
-        @unlink($dir . '/templates/error.php');
+        @unlink($dir . '/templates/partials');
+        array_map('unlink', glob($dir . '/templates/*.php') ?: []);
         array_map('unlink', array_filter(glob($dir . '/*') ?: [], 'is_file'));
         @rmdir($dir . '/templates/partials');
         @rmdir($dir . '/templates');

@@ -132,7 +132,7 @@ $filterTags = static function (string $json) use ($t): array {
                 <tr>
                   <td class="full" data-label="<?= $e($t('schedule.name')) ?>"><strong class="break"><bdi><?= $e($schedule['name']) ?></bdi></strong></td>
                   <td class="full" data-label="<?= $e($t('schedule.rrule')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($schedule['rrule']) ?></span></td>
-                  <td class="full" data-label="<?= $e($t('schedule.next_run')) ?>"><?= $format->time($schedule['next_run_at']) ?: $partial('not_available') ?></td>
+                  <td class="full" data-label="<?= $e($t('schedule.next_run')) ?>"><?= ((int) $schedule['is_active'] === 1 ? $format->time($schedule['next_run_at']) : '') ?: $partial('not_available') ?></td>
                 </tr>
               <?php endforeach; ?>
             </tbody>
@@ -152,11 +152,11 @@ $filterTags = static function (string $json) use ($t): array {
             <div class="formrow">
               <div class="f">
                 <label for="schedule-timezone"><?= $e($t('schedule.timezone')) ?></label>
-                <input id="schedule-timezone" type="text" name="timezone" value="UTC" dir="ltr">
+                <input id="schedule-timezone" type="text" name="timezone" value="UTC" dir="ltr"<?= $invalid('schedule-timezone') ?>>
               </div>
               <div class="f">
                 <label for="schedule-root-domain"><?= $e($t('project.root_domain')) ?></label>
-                <input id="schedule-root-domain" class="m" type="text" name="root_domain" value="<?= $e($project['root_domain']) ?>" required dir="ltr">
+                <input id="schedule-root-domain" class="m" type="text" name="root_domain" value="<?= $e($project['root_domain']) ?>" required dir="ltr"<?= $invalid('schedule-root-domain') ?>>
               </div>
             </div>
             <div class="f">
@@ -166,7 +166,7 @@ $filterTags = static function (string $json) use ($t): array {
             </div>
             <div class="f">
               <label for="schedule-targets"><?= $e($t('scan.urls')) ?></label>
-              <textarea id="schedule-targets" class="m" name="targets" rows="4" required dir="ltr" spellcheck="false"></textarea>
+              <textarea id="schedule-targets" class="m" name="targets" rows="4" required dir="ltr" spellcheck="false"<?= $invalid('schedule-targets') ?>></textarea>
             </div>
             <div class="actions"><button type="submit" class="btn"<?= $disabled($canEdit) ?>><?= $e($t('schedule.create')) ?></button></div>
           </fieldset>

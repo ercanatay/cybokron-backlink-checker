@@ -103,21 +103,13 @@ return static function (TestRunner $t): void {
     });
 
     $t->test('unexpected error shows details only with APP_DEBUG', static function () use ($t, $request, $contains, $user): void {
-        $options = [
-            'method' => 'POST',
-            'session' => $user(['admin']),
-            'post' => ['name' => 'S', 'timezone' => '<b>Mars</b>', 'targets' => 'https://example.org/a'],
-            'sql' => [
-                "INSERT INTO projects(id, name, root_domain, created_by, created_at, updated_at) VALUES (7, 'P', 'example.com', 1, '2026-01-01', '2026-01-01')",
-                "INSERT INTO project_members(project_id, user_id, role, created_at) VALUES (7, 1, 'admin', '2026-01-01')",
-            ],
-        ];
+        $options = ['templates' => ['login.php' => '<?php throw new LogicException("<b>Mars</b>");']];
 
-        $response = $request('/projects/7/schedules', $options);
+        $response = $request('/login', $options);
         $t->assertSame(500, $response['status']);
         $contains($response, ['Error 500: </span>Something went wrong</h1>', 'Unexpected server error.', 'Reference for support'], ['Mars']);
 
-        $response = $request('/projects/7/schedules', $options + ['env' => ['APP_DEBUG' => 'true']]);
+        $response = $request('/login', $options + ['env' => ['APP_DEBUG' => 'true']]);
         $t->assertSame(500, $response['status']);
         $contains($response, ['&lt;b&gt;Mars&lt;/b&gt;'], ['<b>Mars']);
     });
