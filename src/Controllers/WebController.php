@@ -128,13 +128,13 @@ final class WebController
                 (string) ($request->post['description'] ?? '')
             );
             $this->audit->log((int) $user['id'], 'project.create', 'project', (string) $projectId);
-            $this->flash('success', 'Project created');
+            $this->flash('success', $this->t('flash.project_created'));
             return Response::redirect('/projects/' . $projectId);
         } catch (ValidationException $e) {
             return Response::html($this->render('dashboard', [
                 'projects' => $this->projects->listForUser((int) $user['id']),
                 'latestScans' => [],
-                'error' => $e->getMessage(),
+                'error' => $this->validationMessage($e),
                 'flash' => null,
                 'settingsForm' => [
                     'telemetry_enabled' => false,
@@ -201,9 +201,9 @@ final class WebController
                 (string) ($request->post['role'] ?? 'viewer')
             );
             $this->audit->log((int) $user['id'], 'project.member.upsert', 'project', (string) $projectId);
-            $this->flash('success', 'Member updated');
+            $this->flash('success', $this->t('flash.member_updated'));
         } catch (ValidationException $e) {
-            $this->flash('error', $e->getMessage());
+            $this->flash('error', $this->validationMessage($e));
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -235,9 +235,9 @@ final class WebController
                 (string) ($request->post['destination'] ?? ''),
                 (string) ($request->post['secret'] ?? '')
             );
-            $this->flash('success', 'Notification added');
+            $this->flash('success', $this->t('flash.notification_added'));
         } catch (ValidationException $e) {
-            $this->flash('error', $e->getMessage());
+            $this->flash('error', $this->validationMessage($e));
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -272,9 +272,9 @@ final class WebController
                 (string) ($request->post['provider'] ?? 'moz')
             );
             $this->audit->log((int) $user['id'], 'scan.create', 'scan', (string) $scanId, ['project_id' => $projectId]);
-            $this->flash('success', 'Scan queued');
+            $this->flash('success', $this->t('flash.scan_queued'));
         } catch (ValidationException $e) {
-            $this->flash('error', $e->getMessage());
+            $this->flash('error', $this->validationMessage($e));
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -427,7 +427,7 @@ final class WebController
             ]
         );
 
-        $this->flash('success', 'Saved view added');
+        $this->flash('success', $this->t('flash.saved_view_added'));
         return Response::redirect('/projects/' . $projectId);
     }
 
@@ -457,9 +457,9 @@ final class WebController
                 (string) ($request->post['rrule'] ?? 'FREQ=HOURLY;INTERVAL=24'),
                 (string) ($request->post['timezone'] ?? 'UTC')
             );
-            $this->flash('success', 'Schedule created');
+            $this->flash('success', $this->t('flash.schedule_created'));
         } catch (ValidationException $e) {
-            $this->flash('error', $e->getMessage());
+            $this->flash('error', $this->validationMessage($e));
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -627,6 +627,13 @@ final class WebController
     private function t(string $key, array $params = []): string
     {
         return $this->translator->trans($key, $params, $this->session->locale());
+    }
+
+    private function validationMessage(ValidationException $e): string
+    {
+        $key = $e->details()['message_key'] ?? null;
+
+        return is_string($key) ? $this->t($key) : $e->getMessage();
     }
 
     /**

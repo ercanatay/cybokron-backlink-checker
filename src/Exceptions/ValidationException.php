@@ -7,7 +7,7 @@ namespace BacklinkChecker\Exceptions;
 final class ValidationException extends AppException
 {
     /**
-     * @param array<string, mixed> $details
+     * @param array<string, mixed> $details `message_key` names the catalog text shown on web pages; API responses use $message.
      */
     public function __construct(string $message, array $details = [])
     {
