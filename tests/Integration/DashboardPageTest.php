@@ -104,7 +104,7 @@ return static function (TestRunner $t): void {
             "<p class=\"muted break\">Welcome back, \u{2068}Ada &lt;A&gt;\u{2069}.",
             '<strong class="break"><bdi>Acme &lt;Inc.&gt;</bdi></strong>',
             'www<wbr>.example<wbr>.com',
-            '<th scope="col" style="width:14%">Role</th>',
+            '<th scope="col" class="w-14">Role</th>',
             '<span class="tag role">Editor</span>',
             "<p class=\"muted small break\">The last 10 scans in \u{2068}Acme &lt;Inc.&gt;\u{2069}.",
             '<span class="badge running">',
@@ -174,7 +174,9 @@ return static function (TestRunner $t): void {
         );
     });
 
-    $t->test('slash shortcut skips hidden fields', static function () use ($request, $contains, $user): void {
-        $contains($request('/dashboard', ['session' => $user([])]), ['querySelector(\'input:not([type="hidden"]), textarea\')']);
+    $t->test('slash shortcut skips hidden fields', static function () use ($t, $request, $contains, $user): void {
+        $contains($request('/dashboard', ['session' => $user([])]), ['<script src="/assets/dashboard.js?v=']);
+        $script = (string) file_get_contents(dirname(__DIR__, 2) . '/public/assets/dashboard.js');
+        $t->assertTrue(str_contains($script, 'querySelector(\'input:not([type="hidden"]), textarea\')'));
     });
 };

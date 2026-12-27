@@ -17,7 +17,7 @@ $runs = [
 ?>
 <section class="panel pad" id="updater">
   <div class="panel-h"><h2><?= $e($t('updater.title')) ?></h2></div>
-  <div style="display:grid;gap:var(--s5);grid-template-columns:minmax(0,1fr)">
+  <div class="updater">
     <?php if ($state['update_available']): ?>
       <?= $partial('flash', [
           'type' => 'info',
@@ -54,7 +54,7 @@ $runs = [
         <button type="submit" class="btn<?= $state['update_available'] ? '' : ' quiet' ?>" data-confirm="updater-confirm"><?= $e($t('updater.apply_now')) ?></button>
       </form>
       <?php if ($state['latest_url'] !== ''): ?>
-        <span style="display:inline-flex;align-items:center;min-height:44px"><a href="<?= $e($state['latest_url']) ?>" target="_blank" rel="noopener noreferrer" style="display:inline-flex;gap:6px;align-items:center;min-height:44px"><?= $e($t('updater.latest_release_link')) ?><?= $partial('icon', ['name' => 'external']) ?><span class="sr"><?= $e($t('a11y.new_tab')) ?></span></a></span>
+        <span class="release"><a href="<?= $e($state['latest_url']) ?>" target="_blank" rel="noopener noreferrer"><?= $e($t('updater.latest_release_link')) ?><?= $partial('icon', ['name' => 'external']) ?><span class="sr"><?= $e($t('a11y.new_tab')) ?></span></a></span>
       <?php endif; ?>
     </div>
   </div>

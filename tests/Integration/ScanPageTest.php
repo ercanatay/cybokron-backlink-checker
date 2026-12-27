@@ -239,7 +239,7 @@ return static function (TestRunner $t): void {
             '<td class="num" data-label="Domain Authority">71</td>',
             '<td class="num" data-label="Page Authority">58.4</td>',
             '<td class="num" data-label="Domain Authority">0</td>',
-            '<strong style="color:var(--danger)">404</strong>',
+            '<strong class="bad">404</strong>',
             'dir="ltr">Timed &lt;out&gt;</span>',
         ], ['<b>', '<c>', 'data-label="HTTP status">0']);
         $t->assertSame(3, substr_count($response['body'], '(opens in a new tab)'));

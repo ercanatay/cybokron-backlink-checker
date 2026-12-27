@@ -348,3 +348,24 @@ dialog.dialog::backdrop{background:var(--scrim,rgba(3,5,12,.7))}
 @media (min-width:720px) and (max-width:1079.98px){.facts{grid-template-columns:minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,.9fr) minmax(0,.9fr)}}
 @media (min-width:1080px){.login-card{max-width:450px}}
 @media (min-width:720px) and (max-width:1079.98px){.lead-pair,.summary-pair{gap:var(--s5)}}
+
+/* What used to be in style attributes. The Content Security Policy only allows this file. */
+.app [hidden]{display:none}
+.w-13{width:13%} .w-14{width:14%} .w-15{width:15%} .w-18{width:18%} .w-24{width:24%} .w-26{width:26%} .w-28{width:28%} .w-30{width:30%} .w-32{width:32%}
+.w-34{width:34%} .w-38{width:38%} .w-40{width:40%} .w-50{width:50%} .w-66{width:66%} .w-70{width:70%} .w-74{width:74%}
+.results th:nth-child(1){width:15.2%} .results th:nth-child(2){width:17.8%} .results th:nth-child(3){width:6%}
+.results th:is(:nth-child(4),:nth-child(5),:nth-child(6)){width:7%} .results th:nth-child(7){width:8%} .results th:nth-child(8){width:12%}
+.results th:is(:nth-child(9),:nth-child(10)){width:5.5%} .results th:nth-child(11){width:9%}
+.rows{display:grid;gap:8px} .brand .rows{gap:14px}
+.updater{display:grid;gap:var(--s5);grid-template-columns:minmax(0,1fr)}
+.release,.release a{display:inline-flex;gap:6px;align-items:center;min-height:44px}
+.facts.single{grid-template-columns:minmax(0,1fr)}
+.facts.auto{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.facts .span-2{grid-column:span 2}
+.app .chip.free{padding-block:6px}
+.tag.multiline{white-space:normal}
+.token strong{font-weight:600;color:var(--strong)}
+.tbl td .bad{color:var(--danger)}
+/* The minimum width keeps short words whole when a long host name may break anywhere. */
+.tbl td span.bad{display:inline-block;min-width:5.2em}
+.edge-ink{stroke:var(--ink)} .edge-surface{stroke:var(--surface)}
