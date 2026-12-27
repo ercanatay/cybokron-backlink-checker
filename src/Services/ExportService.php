@@ -7,9 +7,13 @@ namespace BacklinkChecker\Services;
 use BacklinkChecker\Config\Config;
 use BacklinkChecker\Database\Database;
 use BacklinkChecker\Exceptions\ValidationException;
+use BacklinkChecker\Support\PrivateFiles;
 
 final class ExportService
 {
+    /** The same export of an unchanged scan is not written again for this long. */
+    private const REUSE_SECONDS = 3600;
+
     public function __construct(
         private readonly Database $db,
         private readonly Config $config
@@ -21,6 +25,17 @@ final class ExportService
         $format = strtolower($format);
         if (!in_array($format, ['csv', 'txt', 'xlsx', 'json'], true)) {
             throw new ValidationException('Invalid export format');
+        }
+
+        // An export is a plain link. Without this, every click or prefetch would leave another file on the disk.
+        $existing = $this->db->fetchOne(
+            'SELECT e.id, e.file_path FROM exports e JOIN scans s ON s.id = e.scan_id '
+            . "WHERE e.scan_id = ? AND e.project_id = ? AND e.format = ? AND e.status = 'ready' AND e.created_at > s.updated_at AND e.created_at > ? "
+            . 'ORDER BY e.id DESC LIMIT 1',
+            [$scanId, $projectId, $format, gmdate('c', time() - self::REUSE_SECONDS)]
+        );
+        if ($existing !== null && is_file((string) $existing['file_path'])) {
+            return (int) $existing['id'];
         }
 
         $this->db->execute(
@@ -47,20 +62,18 @@ final class ExportService
         );
 
         $dir = $this->config->string('EXPORT_ABSOLUTE_PATH');
-        if (!is_dir($dir)) {
-            mkdir($dir, 0775, true);
-        }
+        PrivateFiles::directory($dir);
 
         $filename = 'scan_' . $export['scan_id'] . '_export_' . $exportId . '.' . $export['format'];
         $path = rtrim($dir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $filename;
 
-        $written = match ($export['format']) {
+        $written = PrivateFiles::create(fn (): bool => match ($export['format']) {
             'csv' => $this->writeCsv($path, $rows, ','),
             'txt' => $this->writeCsv($path, $rows, "\t"),
             'json' => file_put_contents($path, json_encode($rows, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) !== false,
             'xlsx' => $this->writeXlsx($path, $rows),
             default => false,
-        };
+        });
 
         if ($written && is_file($path)) {
             $this->db->execute(
@@ -231,6 +244,25 @@ final class ExportService
         }
 
         return $name;
+    }
+
+    /**
+     * @return int Number of deleted exports
+     */
+    public function deleteOlderThan(string $threshold): int
+    {
+        $deleted = 0;
+        foreach ($this->db->fetchAll('SELECT id, file_path FROM exports WHERE created_at < ?', [$threshold]) as $export) {
+            $path = (string) $export['file_path'];
+            // A file that cannot be deleted keeps its row, so the next run tries again.
+            if ($path !== '' && is_file($path) && $this->isValidExportPath($path) && !unlink($path)) {
+                continue;
+            }
+            $this->db->execute('DELETE FROM exports WHERE id = ?', [$export['id']]);
+            $deleted++;
+        }
+
+        return $deleted;
     }
 
     public function isValidExportPath(string $path): bool

@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace BacklinkChecker\Logging;
 
+use BacklinkChecker\Support\PrivateFiles;
+
 final class JsonLogger
 {
     public function __construct(private readonly string $logFile)
     {
-        $dir = dirname($this->logFile);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0775, true);
-        }
+        PrivateFiles::directory(dirname($this->logFile));
+        PrivateFiles::restrict($this->logFile);
     }
 
     /**
@@ -50,6 +50,7 @@ final class JsonLogger
             'context' => $context,
         ];
 
-        file_put_contents($this->logFile, json_encode($line, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . PHP_EOL, FILE_APPEND);
+        $json = json_encode($line, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        PrivateFiles::create(fn (): int|false => file_put_contents($this->logFile, $json . PHP_EOL, FILE_APPEND));
     }
 }

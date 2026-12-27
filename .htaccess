@@ -1,0 +1,10 @@
+# Safety net for a document root that points to this folder instead of public/.
+# Every address is looked up in public/, so .env, data/, storage/ and the source code stay out of reach.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+
+<IfModule !mod_rewrite.c>
+    Require all denied
+</IfModule>

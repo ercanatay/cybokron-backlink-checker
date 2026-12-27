@@ -8,6 +8,7 @@ use BacklinkChecker\Database\Database;
 use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Exceptions\ValidationException;
 use BacklinkChecker\Http\Authz;
+use BacklinkChecker\Http\RateLimiter;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Http\SessionManager;
@@ -17,7 +18,9 @@ use BacklinkChecker\Security\TokenService;
 use BacklinkChecker\Services\AuditService;
 use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\ExportService;
+use BacklinkChecker\Services\LoginService;
 use BacklinkChecker\Services\ProjectService;
+use BacklinkChecker\Services\RetentionService;
 use BacklinkChecker\Services\SavedViewService;
 use BacklinkChecker\Services\ScanService;
 use BacklinkChecker\Services\ScheduleService;
@@ -29,10 +32,14 @@ use BacklinkChecker\Support\ViewRenderer;
 
 final class WebController
 {
+    /** Members that one user may add per hour. More would be a search for accounts. */
+    private const MEMBER_LIMIT = 30;
+
     public function __construct(
         private readonly Database $db,
         private readonly SessionManager $session,
         private readonly AuthService $auth,
+        private readonly LoginService $login,
         private readonly ProjectService $projects,
         private readonly ScanService $scans,
         private readonly ExportService $exports,
@@ -44,7 +51,9 @@ final class WebController
         private readonly Csrf $csrf,
         private readonly Translator $translator,
         private readonly ViewRenderer $views,
-        private readonly UpdaterService $updater
+        private readonly UpdaterService $updater,
+        private readonly RetentionService $retention,
+        private readonly RateLimiter $rateLimiter
     ) {
     }
 
@@ -69,13 +78,13 @@ final class WebController
         $email = trim($input->string('email'));
         $password = $input->string('password');
 
-        $user = $this->auth->authenticate($email, $password);
+        $user = $this->login->attempt($email, $password, $request->ip());
         if ($user === null) {
             return Response::html($this->render('login', ['error' => $this->t('auth.failed')]), 401);
         }
 
         $this->session->login($user);
-        $this->audit->log((int) $user['id'], 'auth.login', 'user', (string) $user['id'], [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'auth.login', 'user', (string) $user['id']);
 
         return Response::redirect('/dashboard');
     }
@@ -86,7 +95,7 @@ final class WebController
 
         $user = $this->session->user();
         if ($user !== null) {
-            $this->audit->log((int) $user['id'], 'auth.logout', 'user', (string) $user['id'], [], $request->ip(), $request->userAgent());
+            $this->audit->log((int) $user['id'], 'auth.logout', 'user', (string) $user['id']);
         }
 
         $this->session->logout();
@@ -103,6 +112,10 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        if (!Authz::canCreateProjects($user)) {
+            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
+        }
+
         $input = $request->input();
 
         try {
@@ -139,8 +152,12 @@ final class WebController
         $schedules = $this->schedules->listByProject($projectId);
         $flash = $this->pullFlash();
 
+        $newSecret = $_SESSION['new_webhook_secret'] ?? null;
+        unset($_SESSION['new_webhook_secret']);
+
         // The forms only explain these rules; every POST action checks them again.
         return Response::html($this->render('project', [
+            'newSecret' => $newSecret,
             'project' => $project,
             'scans' => $scans,
             'members' => $members,
@@ -158,7 +175,7 @@ final class WebController
                 'schedule:validation.rrule' => 'schedule-rrule',
                 'schedule:validation.timezone' => 'schedule-timezone',
                 'validation.channel' => 'notification-channel',
-                'validation.user_not_found' => 'member-email',
+                'validation.secret' => 'notification-secret',
                 default => null,
             },
         ]));
@@ -183,14 +200,19 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
+        $userId = (int) $user['id'];
+        $logLimit = fn () => $this->audit->log($userId, 'rate_limit.exceeded', 'project', (string) $projectId, ['limit' => 'members']);
+        if (!$this->rateLimiter->hit('members:' . $userId, self::MEMBER_LIMIT, 3600, $logLimit)) {
+            $this->flash('error', $this->t('errors.too_many_requests'));
+
+            return Response::redirect('/projects/' . $projectId);
+        }
+
         try {
-            $this->projects->addOrUpdateMember(
-                $projectId,
-                $input->string('email'),
-                $input->string('role', 'viewer')
-            );
-            $this->audit->log((int) $user['id'], 'project.member.upsert', 'project', (string) $projectId);
-            $this->flash('success', $this->t('flash.member_updated'));
+            $change = $this->projects->addOrUpdateMember($projectId, $input->string('email'), $input->string('role', 'viewer'));
+            $this->audit->log($userId, 'project.member.upsert', 'project', (string) $projectId, $change ?? ['member_id' => null]);
+            // The same message without an account: the form must not tell which addresses have one.
+            $this->flash('success', $this->t('flash.member_saved'));
         } catch (ValidationException $e) {
             $this->flashValidation($e);
         }
@@ -217,8 +239,8 @@ final class WebController
         }
 
         try {
-            $this->projects->removeMember($projectId, $request->input()->string('email'));
-            $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, [], $request->ip(), $request->userAgent());
+            $memberId = $this->projects->removeMember($projectId, $request->input()->string('email'));
+            $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, ['member_id' => $memberId]);
             $this->flash('success', $this->t('flash.member_updated'));
         } catch (ValidationException $e) {
             $this->flash('error', $this->validationMessage($e));
@@ -248,14 +270,22 @@ final class WebController
         }
 
         try {
-            $this->projects->addNotification(
+            $notification = $this->projects->addNotification(
                 $projectId,
                 (int) $user['id'],
                 $input->string('channel'),
                 $input->string('destination'),
                 $input->string('secret')
             );
+            $this->audit->log((int) $user['id'], 'notification.create', 'notification', (string) $notification['id'], [
+                'project_id' => $projectId,
+                'channel' => strtolower(trim($input->string('channel'))),
+                // Without the path, which works like a password.
+                'destination' => ViewFormatter::maskDestination($input->string('destination')),
+            ]);
             $this->flash('success', $this->t('flash.notification_added'));
+            // The project page shows it once; nobody can read it again later.
+            $_SESSION['new_webhook_secret'] = $notification['new_secret'];
         } catch (ValidationException $e) {
             $this->flashValidation($e);
         }
@@ -309,13 +339,10 @@ final class WebController
         $user = $this->requireUser();
         $scanId = (int) ($params['id'] ?? 0);
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
+            // The same page for a scan of another project: ids are counted up, so the difference would tell what exists.
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
         // Blank text and "0" do not filter the results, so the page must not show them as filters in use.
@@ -351,13 +378,10 @@ final class WebController
 
         $scanId = (int) ($params['id'] ?? 0);
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
+            // The same page for a scan of another project: ids are counted up, so the difference would tell what exists.
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
         if (!Authz::canEditProject($project, $user)) {
@@ -382,17 +406,15 @@ final class WebController
         $format = strtolower($request->queryInput()->string('format', 'csv'));
 
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
+            // The same page for a scan of another project: ids are counted up, so the difference would tell what exists.
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
         try {
             $exportId = $this->exports->requestExport((int) $scan['id'], (int) $project['id'], (int) $user['id'], $format);
+            $this->audit->log((int) $user['id'], 'export.create', 'export', (string) $exportId, ['scan_id' => $scanId, 'format' => $format]);
         } catch (ValidationException) {
             return Response::html($this->renderError(422, $this->t('errors.invalid_input'), $this->t('errors.title_500')), 422);
         }
@@ -422,6 +444,7 @@ final class WebController
             default => 'text/csv; charset=utf-8',
         };
 
+        $this->audit->log((int) $user['id'], 'export.download', 'export', (string) $exportId, ['scan_id' => (int) $export['scan_id']]);
         $filename = basename($filePath);
 
         return new Response(
@@ -486,7 +509,7 @@ final class WebController
         $targets = $input->lines('targets');
 
         try {
-            $this->schedules->create(
+            $scheduleId = $this->schedules->create(
                 $projectId,
                 (int) $user['id'],
                 $input->string('name', 'Scheduled Scan'),
@@ -495,6 +518,7 @@ final class WebController
                 $input->string('rrule', 'FREQ=HOURLY;INTERVAL=24'),
                 $input->string('timezone', 'UTC')
             );
+            $this->audit->log((int) $user['id'], 'schedule.create', 'schedule', (string) $scheduleId, ['project_id' => $projectId]);
             $this->flash('success', $this->t('flash.schedule_created'));
         } catch (ValidationException $e) {
             $this->flashValidation($e, 'schedule');
@@ -519,7 +543,7 @@ final class WebController
             $this->flash('error', $this->validationMessage($e));
             return Response::redirect('/dashboard');
         }
-        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], ['scopes' => $scopes]);
 
         // The dashboard shows it once, together with the success message.
         $_SESSION['new_token'] = $token['plain'];
@@ -536,7 +560,7 @@ final class WebController
         // Locale is per-user; telemetry and retention are global (admin-only)
         $locale = $input->string('locale', 'en-US');
         $telemetryEnabled = isset($request->post['telemetry']) && $request->post['telemetry'] === '1';
-        $retentionDays = max(1, $input->int('retention_days', 90));
+        $retentionDays = $input->string('retention_days', (string) $this->retention->days());
 
         if (in_array($locale, $this->translator->supported(), true)) {
             $this->auth->updateLocale((int) $user['id'], $locale);
@@ -544,8 +568,21 @@ final class WebController
         }
 
         if (Authz::isAdmin($user)) {
+            // The cleanup deletes data by this number, so an empty or wrong field must not turn into "1 day".
+            $days = filter_var(trim($retentionDays), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 3650]]);
+            if ($days === false) {
+                $this->flash('error', $this->t('settings.retention_days') . ': ' . $this->t('settings.retention_hint'));
+
+                return Response::redirect('/dashboard');
+            }
+
+            $values = fn (): array => ['telemetry' => (bool) ($this->settings->get('telemetry.enabled')['enabled'] ?? false), 'retention_days' => $this->retention->days()];
+            $before = $values();
             $this->settings->set('telemetry.enabled', ['enabled' => $telemetryEnabled]);
-            $this->settings->set('retention.days', ['days' => $retentionDays]);
+            $this->retention->setDays($days);
+            if ($values() !== $before) {
+                $this->audit->log((int) $user['id'], 'settings.update', 'settings', null, ['before' => $before, 'after' => $values()]);
+            }
         }
 
         $this->flash('success', $this->t('settings.saved'));
@@ -567,7 +604,7 @@ final class WebController
             return Response::redirect('/dashboard');
         }
 
-        $this->audit->log((int) $user['id'], 'updater.check.requested', 'updater', (string) $jobId, [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'updater.check.requested', 'updater', (string) $jobId);
         $this->flash('success', $this->t('updater.check_enqueued'));
 
         return Response::redirect('/dashboard');
@@ -587,7 +624,7 @@ final class WebController
             return Response::redirect('/dashboard');
         }
 
-        $this->audit->log((int) $user['id'], 'updater.apply.requested', 'updater', (string) $jobId, [], $request->ip(), $request->userAgent());
+        $this->audit->log((int) $user['id'], 'updater.apply.requested', 'updater', (string) $jobId, ['commit' => $request->input()->string('commit')]);
         $this->flash('success', $this->t('updater.apply_enqueued'));
 
         return Response::redirect('/dashboard');
@@ -615,7 +652,6 @@ final class WebController
         $isAdmin = Authz::isAdmin($user);
         $projects = $this->projects->listForUser((int) $user['id']);
         $telemetry = $this->settings->get('telemetry.enabled', ['enabled' => false]);
-        $retention = $this->settings->get('retention.days', ['days' => 90]);
 
         $page = $this->render('dashboard', [
             'projects' => $projects,
@@ -635,9 +671,10 @@ final class WebController
             ],
             'settingsForm' => [
                 'telemetry_enabled' => (bool) ($telemetry['enabled'] ?? false),
-                'retention_days' => max(1, (int) ($retention['days'] ?? 90)),
+                'retention_days' => $this->retention->days(),
             ],
             'isAdmin' => $isAdmin,
+            'canCreateProjects' => Authz::canCreateProjects($user),
             'updater' => $isAdmin ? ['config' => $this->updater->config(), 'state' => $this->updater->state()] : null,
         ]);
         unset($_SESSION['new_token']);

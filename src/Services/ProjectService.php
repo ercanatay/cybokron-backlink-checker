@@ -84,16 +84,21 @@ final class ProjectService
         );
     }
 
-    public function addOrUpdateMember(int $projectId, string $email, string $role): void
+    /**
+     * @return array{member_id: int, role: string, previous_role: string|null}|null null if there is no account with this address
+     * @throws ValidationException if the only admin would lose the role
+     */
+    public function addOrUpdateMember(int $projectId, string $email, string $role): ?array
     {
         $email = trim(strtolower($email));
         $role = in_array($role, ['admin', 'editor', 'viewer'], true) ? $role : 'viewer';
 
         $user = $this->db->fetchOne('SELECT id FROM users WHERE email = ?', [$email]);
         if ($user === null) {
-            throw new ValidationException('User email not found', ['message_key' => 'validation.user_not_found']);
+            return null;
         }
 
+        $previous = $this->db->fetchOne('SELECT role FROM project_members WHERE project_id = ? AND user_id = ?', [$projectId, $user['id']]);
         if ($role !== 'admin') {
             $this->requireOtherAdmin($projectId, (int) $user['id']);
         }
@@ -103,12 +108,15 @@ final class ProjectService
             . 'ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role',
             [$projectId, $user['id'], $role, gmdate('c')]
         );
+
+        return ['member_id' => (int) $user['id'], 'role' => $role, 'previous_role' => $previous === null ? null : (string) $previous['role']];
     }
 
     /**
+     * @return int Id of the user
      * @throws ValidationException if the user is no member or the only admin
      */
-    public function removeMember(int $projectId, string $email): void
+    public function removeMember(int $projectId, string $email): int
     {
         $member = $this->db->fetchOne(
             'SELECT u.id FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ? AND u.email = ?',
@@ -120,6 +128,8 @@ final class ProjectService
 
         $this->requireOtherAdmin($projectId, (int) $member['id']);
         $this->db->execute('DELETE FROM project_members WHERE project_id = ? AND user_id = ?', [$projectId, $member['id']]);
+
+        return (int) $member['id'];
     }
 
     /**
@@ -141,19 +151,53 @@ final class ProjectService
         return $this->db->fetchAll('SELECT * FROM notifications WHERE project_id = ? ORDER BY created_at DESC', [$projectId]);
     }
 
-    public function addNotification(int $projectId, int $createdBy, string $channel, string $destination, ?string $secret): int
+    /**
+     * A webhook always gets a secret of its own. With a shared one, a project could pass its signed messages on as those of another project.
+     *
+     * @return array{id: int, new_secret: string|null} new_secret is set if it was generated here
+     */
+    public function addNotification(int $projectId, int $createdBy, string $channel, string $destination, string $secret = ''): array
     {
         $channel = strtolower(trim($channel));
         if (!in_array($channel, ['email', 'slack', 'webhook'], true)) {
             throw new ValidationException('Invalid notification channel', ['message_key' => 'validation.channel']);
         }
 
+        $newSecret = $channel === 'webhook' && $secret === '' ? WebhookService::newSecret() : null;
+        if ($channel === 'webhook' && $newSecret === null && !WebhookService::isStrongSecret($secret)) {
+            throw new ValidationException('The secret needs at least ' . WebhookService::MIN_SECRET_LENGTH . ' characters', ['message_key' => 'validation.secret']);
+        }
+
         $this->db->execute(
             'INSERT INTO notifications(project_id, event_type, channel, destination, secret, created_by, created_at, updated_at) '
             . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$projectId, 'scan.completed', $channel, trim($destination), $secret, $createdBy, gmdate('c'), gmdate('c')]
+            [$projectId, 'scan.completed', $channel, trim($destination), $channel === 'webhook' ? ($newSecret ?? $secret) : null, $createdBy, gmdate('c'), gmdate('c')]
         );
 
-        return $this->db->lastInsertId();
+        return ['id' => $this->db->lastInsertId(), 'new_secret' => $newSecret];
+    }
+
+    /**
+     * @return string|null The new secret, or null if there is no such webhook
+     */
+    public function rotateWebhookSecret(int $notificationId): ?string
+    {
+        if ($this->db->fetchOne("SELECT id FROM notifications WHERE id = ? AND channel = 'webhook'", [$notificationId]) === null) {
+            return null;
+        }
+
+        $secret = WebhookService::newSecret();
+        $this->db->execute('UPDATE notifications SET secret = ?, updated_at = ? WHERE id = ?', [$secret, gmdate('c'), $notificationId]);
+
+        return $secret;
+    }
+
+    public function deleteNotification(int $notificationId): bool
+    {
+        if ($this->db->fetchOne('SELECT id FROM notifications WHERE id = ?', [$notificationId]) === null) {
+            return false;
+        }
+
+        return $this->db->execute('DELETE FROM notifications WHERE id = ?', [$notificationId]);
     }
 }

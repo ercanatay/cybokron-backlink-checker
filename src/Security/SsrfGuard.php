@@ -100,6 +100,27 @@ final class SsrfGuard
     }
 
     /**
+     * @param array<int, string> $ranges Addresses or CIDR blocks of both families; entries that are neither match nothing
+     */
+    public static function isInRanges(string $ip, array $ranges): bool
+    {
+        $length = strlen((string) @inet_pton($ip));
+        if ($length === 0) {
+            return false;
+        }
+
+        foreach ($ranges as $range) {
+            [$network, $bits] = explode('/', $range, 2) + [1 => (string) ($length * 8)];
+            if (strlen((string) @inet_pton($network)) === $length && ctype_digit($bits) && (int) $bits <= $length * 8
+                && self::inAnyRange($ip, [$network . '/' . $bits])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @return array<int, string>
      */
     private static function lookup(string $host): array

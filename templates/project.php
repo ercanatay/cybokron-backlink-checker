@@ -14,6 +14,7 @@ use BacklinkChecker\Support\ViewFormatter;
  * @var bool $canManageMembers
  * @var array{type: string, message: string}|null $flash
  * @var string|null $errorField Id of the field that caused the error in $flash
+ * @var string|null $newSecret Generated webhook secret, only on the first page after its creation
  */
 $path = '/projects/' . (int) $project['id'];
 $invalid = static fn (string $id): string => $errorField === $id ? ' aria-invalid="true"' : '';
@@ -48,6 +49,13 @@ $filterTags = static function (string $json) use ($t): array {
 
   <?php if ($flash !== null): ?>
     <?= $partial('flash', $flash) ?>
+  <?php endif; ?>
+
+  <?php if ($newSecret !== null): ?>
+    <div class="token" role="alert">
+      <p><strong><?= $e($t('notification.secret_created')) ?></strong></p>
+      <div class="token-row"><code class="mono break" dir="ltr"><?= $e($newSecret) ?></code></div>
+    </div>
   <?php endif; ?>
 
   <div class="lead-pair">
@@ -89,11 +97,11 @@ $filterTags = static function (string $json) use ($t): array {
           <caption class="sr"><?= $e($t('dashboard.latest_scans')) ?></caption>
           <thead>
             <tr>
-              <th scope="col" style="width:13%"><?= $e($t('scan.id')) ?></th>
-              <th scope="col" style="width:18%"><?= $e($t('scan.status')) ?></th>
-              <th scope="col" class="num" style="width:15%"><?= $e($t('scan.total_targets')) ?></th>
-              <th scope="col" style="width:28%"><?= $e($t('scan.processed_targets')) ?></th>
-              <th scope="col" style="width:26%"><?= $e($t('common.actions')) ?></th>
+              <th scope="col" class="w-13"><?= $e($t('scan.id')) ?></th>
+              <th scope="col" class="w-18"><?= $e($t('scan.status')) ?></th>
+              <th scope="col" class="num w-15"><?= $e($t('scan.total_targets')) ?></th>
+              <th scope="col" class="w-28"><?= $e($t('scan.processed_targets')) ?></th>
+              <th scope="col" class="w-26"><?= $e($t('common.actions')) ?></th>
             </tr>
           </thead>
           <tbody>
@@ -123,9 +131,9 @@ $filterTags = static function (string $json) use ($t): array {
             <caption class="sr"><?= $e($t('nav.schedules')) ?></caption>
             <thead>
               <tr>
-                <th scope="col" style="width:28%"><?= $e($t('schedule.name')) ?></th>
-                <th scope="col" style="width:38%"><?= $e($t('schedule.rrule')) ?></th>
-                <th scope="col" style="width:34%"><?= $e($t('schedule.next_run')) ?></th>
+                <th scope="col" class="w-28"><?= $e($t('schedule.name')) ?></th>
+                <th scope="col" class="w-38"><?= $e($t('schedule.rrule')) ?></th>
+                <th scope="col" class="w-34"><?= $e($t('schedule.next_run')) ?></th>
               </tr>
             </thead>
             <tbody>
@@ -185,8 +193,8 @@ $filterTags = static function (string $json) use ($t): array {
             <caption class="sr"><?= $e($t('project.saved_views')) ?></caption>
             <thead>
               <tr>
-                <th scope="col" style="width:34%"><?= $e($t('common.name')) ?></th>
-                <th scope="col" style="width:66%"><?= $e($t('saved_view.filters')) ?></th>
+                <th scope="col" class="w-34"><?= $e($t('common.name')) ?></th>
+                <th scope="col" class="w-66"><?= $e($t('saved_view.filters')) ?></th>
               </tr>
             </thead>
             <tbody>
@@ -199,7 +207,7 @@ $filterTags = static function (string $json) use ($t): array {
                         <?php if ($filter['text'] !== null): ?>
                           <span class="tag"><?= $e($t($filter['label']) . ': ' . $t($filter['text'])) ?></span>
                         <?php else: ?>
-                          <span class="tag break" style="white-space:normal"><?= $e($t($filter['label'])) ?>: <bdi><?= $e($filter['value']) ?></bdi></span>
+                          <span class="tag break multiline"><?= $e($t($filter['label'])) ?>: <bdi><?= $e($filter['value']) ?></bdi></span>
                         <?php endif; ?>
                       <?php endforeach; ?>
                     </span>
@@ -272,8 +280,8 @@ $filterTags = static function (string $json) use ($t): array {
             <caption class="sr"><?= $e($t('project.notifications')) ?></caption>
             <thead>
               <tr>
-                <th scope="col" style="width:26%"><?= $e($t('notification.channel')) ?></th>
-                <th scope="col" style="width:74%"><?= $e($t('notification.destination')) ?></th>
+                <th scope="col" class="w-26"><?= $e($t('notification.channel')) ?></th>
+                <th scope="col" class="w-74"><?= $e($t('notification.destination')) ?></th>
               </tr>
             </thead>
             <tbody>
@@ -308,7 +316,7 @@ $filterTags = static function (string $json) use ($t): array {
             </div>
             <div class="f">
               <label for="notification-secret"><?= $e($t('notification.secret')) ?></label>
-              <input id="notification-secret" type="password" name="secret" autocomplete="off" dir="ltr" aria-describedby="notification-secret-hint">
+              <input id="notification-secret" type="password" name="secret" autocomplete="off" dir="ltr" aria-describedby="notification-secret-hint"<?= $invalid('notification-secret') ?>>
               <p class="hint" id="notification-secret-hint"><?= $e($t('notification.secret_hint')) ?></p>
             </div>
             <div class="actions"><button type="submit" class="btn"<?= $disabled($canEdit) ?>><?= $e($t('notification.add')) ?></button></div>
@@ -324,10 +332,10 @@ $filterTags = static function (string $json) use ($t): array {
           <caption class="sr"><?= $e($t('project.members')) ?></caption>
           <thead>
             <tr>
-              <th scope="col" style="width:<?= $canManageMembers ? 50 : 70 ?>%"><?= $e($t('auth.email')) ?></th>
-              <th scope="col" style="width:<?= $canManageMembers ? 24 : 30 ?>%"><?= $e($t('project.role')) ?></th>
+              <th scope="col" class="w-<?= $canManageMembers ? 50 : 70 ?>"><?= $e($t('auth.email')) ?></th>
+              <th scope="col" class="w-<?= $canManageMembers ? 24 : 30 ?>"><?= $e($t('project.role')) ?></th>
               <?php if ($canManageMembers): ?>
-                <th scope="col" style="width:26%"><?= $e($t('common.actions')) ?></th>
+                <th scope="col" class="w-26"><?= $e($t('common.actions')) ?></th>
               <?php endif; ?>
             </tr>
           </thead>
@@ -377,6 +385,6 @@ $filterTags = static function (string $json) use ($t): array {
   </div>
 </main>
 <?= $partial('foot') ?>
-<?= $partial('form_submit_feedback') ?>
+<?= $partial('script', ['name' => 'forms']) ?>
 </body>
 </html>

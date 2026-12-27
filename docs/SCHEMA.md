@@ -35,5 +35,5 @@ Migration files: `migrations/001_init.sql`, `migrations/002_session_version.sql`
 - `schema_migrations`
 
 ## Data lifecycle
-- Retention defaults to 90 days for operational/audit telemetry tables.
-- `bin/cleanup.php` enforces retention policy.
+- `bin/cleanup.php` deletes operational data after the retention time (90 days by default) and leaves projects, scans and results alone. See [OPERATIONS.md](OPERATIONS.md#retention).
+- `settings` has the retention time under `retention.days`.

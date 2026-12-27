@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace BacklinkChecker\Database;
 
+use BacklinkChecker\Support\PrivateFiles;
 use PDO;
-use PDOException;
 
 final class Database
 {
@@ -13,17 +13,22 @@ final class Database
 
     public function __construct(private readonly string $dbPath)
     {
-        $dir = dirname($this->dbPath);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0775, true);
+        PrivateFiles::directory(dirname($this->dbPath));
+        // SQLite gives new -wal and -shm files the mode of the database.
+        foreach (['', '-wal', '-shm'] as $suffix) {
+            PrivateFiles::restrict($this->dbPath . $suffix);
         }
 
-        $this->pdo = new PDO('sqlite:' . $this->dbPath);
-        $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $this->pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
-        $this->pdo->exec('PRAGMA journal_mode = WAL');
-        $this->pdo->exec('PRAGMA synchronous = NORMAL');
+        $this->pdo = PrivateFiles::create(static function () use ($dbPath): PDO {
+            $pdo = new PDO('sqlite:' . $dbPath);
+            $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+            $pdo->exec('PRAGMA foreign_keys = ON');
+            $pdo->exec('PRAGMA journal_mode = WAL');
+            $pdo->exec('PRAGMA synchronous = NORMAL');
+
+            return $pdo;
+        });
     }
 
     public function pdo(): PDO

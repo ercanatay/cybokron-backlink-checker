@@ -91,5 +91,6 @@ try {
     exit(1);
 }
 
+$app->audit()->log(null, 'user.' . $command, 'user', (string) $userId, $command === 'revoke-token' ? ['token_id' => (int) $argv[3]] : []);
 $app->logger()->info('user.' . $command, ['user_id' => $userId]);
 echo "Done.\n";

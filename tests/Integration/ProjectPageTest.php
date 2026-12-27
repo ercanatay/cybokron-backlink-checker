@@ -153,7 +153,7 @@ return static function (TestRunner $t): void {
             ['schedules', ['name' => 'S', 'targets' => ' '], 'schedule-targets', 'At least one valid URL is required'],
             ['schedules', ['name' => 'S', 'targets' => 'https://example.org/a', 'root_domain' => ''], 'schedule-root-domain', 'Invalid root domain'],
             ['notifications', ['channel' => 'sms', 'destination' => '1'], 'notification-channel', 'Invalid notification channel'],
-            ['members', ['email' => 'nobody@example.com'], 'member-email', 'User email not found'],
+            ['notifications', ['channel' => 'webhook', 'destination' => 'https://hooks.example/a', 'secret' => 'short'], 'notification-secret', 'The secret needs at least 16 characters'],
         ];
         foreach ($cases as [$form, $post, $id, $message]) {
             $rejected = $request('/projects/7/' . $form, ['method' => 'POST', 'session' => $user(), 'post' => $post, 'sql' => $project('admin')]);
@@ -173,6 +173,48 @@ return static function (TestRunner $t): void {
         $saved = $request('/projects/7/saved-views', ['method' => 'POST', 'session' => $rejected['session'], 'post' => ['name' => 'V'], 'sql' => $project('admin')]);
         $page = $request('/projects/7', ['session' => $saved['session'], 'sql' => $project('admin')]);
         $t->assertTrue(str_contains($page['body'], 'Saved view added') && !str_contains($page['body'], 'aria-invalid'));
+    });
+
+    $t->test('adding a member does not tell whether an account exists', static function () use ($t, $request, $user, $project): void {
+        $sql = [...$project('admin'), "INSERT INTO users(id, email, password_hash, display_name, created_at, updated_at) VALUES (2, 'b@example.com', 'x', 'B', '2026-01-01', '2026-01-01')"];
+        $add = static fn (string $email, array $more = [], string $query = 'SELECT user_id, role FROM project_members ORDER BY user_id'): array => $request('/projects/7/members', ['method' => 'POST', 'session' => $user(), 'post' => ['email' => $email, 'role' => 'editor'], 'sql' => [...$sql, ...$more], 'query' => $query]);
+
+        $known = $add('B@example.com');
+        $unknown = $add('nobody@example.com');
+        $t->assertSame(['type' => 'success', 'message' => 'If an account with this email exists, it now has this role in the project.'], $known['session']['_flash']);
+        $drop = static fn (array $response): array => [$response['status'], $response['headers']['location'], array_diff_key($response['session'], ['_csrf_token' => 1, 'signed_in_at' => 1])];
+        $t->assertSame($drop($known), $drop($unknown));
+        $t->assertSame([[1, 'admin'], [2, 'editor']], array_map(static fn (array $row): array => [(int) $row['user_id'], $row['role']], $known['rows']));
+        $t->assertSame(1, count($unknown['rows']));
+
+        if (3600 - time() % 3600 < 5) {
+            sleep(6);
+        }
+        $used = static fn (int $hits): array => ["INSERT INTO rate_limits(key, window_started_at, hit_count) VALUES ('members:1', '" . gmdate('c', time() - time() % 3600) . "', {$hits})"];
+        $t->assertSame(2, count($add('b@example.com', $used(29))['rows']), 'the last one within the limit');
+        $limited = $add('b@example.com', $used(30));
+        $t->assertSame([1, 'Too many requests. Wait a while, then try again.'], [count($limited['rows']), $limited['session']['_flash']['message']]);
+        $logged = "SELECT action FROM audit_logs WHERE action = 'rate_limit.exceeded'";
+        $t->assertSame([1, 0], [count($add('b@example.com', $used(30), $logged)['rows']), count($add('b@example.com', $used(31), $logged)['rows'])], 'written once per window');
+    });
+
+    $t->test('a generated webhook secret is shown only once', static function () use ($t, $request, $user, $project): void {
+        $add = static fn (array $post): array => $request('/projects/7/notifications', ['method' => 'POST', 'session' => $user(), 'post' => $post + ['channel' => 'webhook', 'destination' => 'https://hooks.example/a'], 'sql' => $project('editor'), 'query' => 'SELECT secret FROM notifications']);
+        $created = $add([]);
+        $secret = (string) $created['rows'][0]['secret'];
+        $t->assertTrue(str_starts_with($secret, 'whsec_'));
+        $page = static fn (array $session): array => $request('/projects/7', ['session' => $session, 'sql' => $project('editor')]);
+        $first = $page($created['session']);
+        $t->assertSame(1, substr_count($first['body'], $secret));
+        $t->assertTrue(str_contains($first['body'], 'Webhook secret created. Save it now'));
+        $second = $page($first['session']);
+        $t->assertTrue(!str_contains($second['body'], 'whsec_') && !str_contains($second['body'], 'class="token"'));
+
+        $own = $add(['secret' => 'a-secret-of-my-own']);
+        $t->assertSame('a-secret-of-my-own', $own['rows'][0]['secret']);
+        $t->assertTrue(!str_contains($page($own['session'])['body'], 'a-secret-of-my-own'));
+        $t->assertSame([], $add(['secret' => 'short'])['rows']);
+        $t->assertSame([['secret' => null]], $add(['channel' => 'email', 'destination' => 'a@example.com', 'secret' => 'short'])['rows'], 'other channels have no signature');
     });
 
     $t->test('only editors see complete notification addresses', static function () use ($t, $request): void {

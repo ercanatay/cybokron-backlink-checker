@@ -43,14 +43,22 @@ return static function (TestRunner $t): void {
     });
 
     $t->test('csrf failure shows the 400 card with the correlation id', static function () use ($t, $request, $contains): void {
-        $response = $request('/login', ['method' => 'POST', 'csrf' => false, 'session' => ['_csrf_token' => 'expected'], 'server' => ['HTTP_X_CORRELATION_ID' => 'ref-1"><script>x</script>']]);
+        $response = $request('/login', ['method' => 'POST', 'csrf' => false, 'session' => ['_csrf_token' => 'expected'], 'server' => ['HTTP_X_CORRELATION_ID' => 'ref-1']]);
         $t->assertSame(400, $response['status']);
         $contains(
             $response,
-            ['Error 400: </span>Security token mismatch</h1>', 'Reference for support', 'ref-1&quot;&gt;&lt;script&gt;x&lt;/script&gt;'],
-            ['<script>x']
+            ['Error 400: </span>Security token mismatch</h1>', 'Reference for support', 'ref-1']
         );
-        $t->assertTrue(str_contains($response['log'], 'csrf_rejected'), 'reference can be found in the log');
+        $t->assertTrue(str_contains($response['log'], 'csrf_rejected') && str_contains($response['log'], '"ref-1"'), 'reference can be found in the log');
+        $t->assertSame('ref-1', $response['headers']['x-correlation-id']);
+
+        // A caller cannot put anything else into the page, the log and the headers.
+        foreach (['ref-1"><script>x</script>', "ref\n1", 'ref 1', str_repeat('a', 65), ''] as $reference) {
+            $response = $request('/login', ['method' => 'POST', 'csrf' => false, 'session' => ['_csrf_token' => 'expected'], 'server' => ['HTTP_X_CORRELATION_ID' => $reference]]);
+            $id = $response['headers']['x-correlation-id'];
+            $t->assertSame(1, preg_match('/^[0-9a-f-]{36}$/D', $id));
+            $contains($response, [$id], ['<script>x', 'ref-1', str_repeat('a', 65)]);
+        }
     });
 
     $t->test('a reference with invalid UTF-8 still produces a log entry', static function () use ($t): void {
@@ -122,9 +130,9 @@ return static function (TestRunner $t): void {
     $t->test('failing error page ends in a plain 500 response', static function () use ($t, $request, $contains, $user): void {
         $template = '<?php echo "half page"; throw new RuntimeException("secret detail");';
         foreach (['/nope' => [], '/dashboard' => ['session' => $user(['admin'])]] as $path => $options) {
-            $response = $request($path, $options + ['errorTemplate' => $template, 'server' => ['HTTP_X_CORRELATION_ID' => '<i>ref</i>'], 'sql' => ['ALTER TABLE projects RENAME TO projects_gone']]);
+            $response = $request($path, $options + ['errorTemplate' => $template, 'server' => ['HTTP_X_CORRELATION_ID' => 'ref-2'], 'sql' => ['ALTER TABLE projects RENAME TO projects_gone']]);
             $t->assertSame(500, $response['status'], $path);
-            $contains($response, ['<h1>500 Internal Server Error</h1>', '&lt;i&gt;ref&lt;/i&gt;'], ['half page', 'secret detail', 'no such table']);
+            $contains($response, ['<h1>500 Internal Server Error</h1>', 'ref-2'], ['half page', 'secret detail', 'no such table']);
             $t->assertTrue(str_contains($response['log'], 'error_page_failed'), 'second failure is logged');
         }
     });

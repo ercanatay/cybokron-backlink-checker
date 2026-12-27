@@ -6,10 +6,15 @@ namespace BacklinkChecker\Services;
 
 use BacklinkChecker\Config\Config;
 use BacklinkChecker\Database\Database;
+use BacklinkChecker\Database\DatabaseBackup;
 use BacklinkChecker\Logging\JsonLogger;
+use BacklinkChecker\Support\PrivateFiles;
 
 final class UpdaterService
 {
+    /** Database backups, relative to the application folder. */
+    public const BACKUP_DIRECTORY = 'storage/updater/backups';
+
     private const CONFIG_KEY = 'updater.config';
     private const STATE_KEY = 'updater.state';
     private const STABLE_TAG_PATTERN = '/^v?\d+\.\d+\.\d+$/';
@@ -246,7 +251,8 @@ final class UpdaterService
         }
 
         $preCommit = '';
-        $backupPath = null;
+        $backup = null;
+        $composerChanged = false;
 
         try {
             $preState = $this->currentRepositoryState();
@@ -258,6 +264,7 @@ final class UpdaterService
             if ($refusal === null) {
                 try {
                     $target = $this->verifiedReleaseCommit($preCommit, $approvedCommit);
+                    $backup = DatabaseBackup::create($this->db, $this->rootPath . '/' . self::BACKUP_DIRECTORY);
                 } catch (\RuntimeException $e) {
                     $refusal = $e->getMessage();
                 }
@@ -283,8 +290,6 @@ final class UpdaterService
                 ];
             }
 
-            $backupPath = $this->backupDatabase();
-
             $composerBefore = $this->fileHash($this->rootPath . '/composer.lock');
             $this->expectSuccess($this->runAllowedCommand('git_merge_ff_only', ['commit' => $target]), 'git_merge_ff_only');
             if ($this->currentRepositoryState()['current_commit'] !== $target) {
@@ -292,7 +297,8 @@ final class UpdaterService
             }
             $composerAfter = $this->fileHash($this->rootPath . '/composer.lock');
 
-            if ($composerBefore !== $composerAfter && $composerAfter !== null) {
+            $composerChanged = $composerBefore !== $composerAfter && $composerAfter !== null;
+            if ($composerChanged) {
                 $this->expectSuccess($this->runAllowedCommand('composer_install'), 'composer_install');
             }
 
@@ -318,24 +324,11 @@ final class UpdaterService
                 'status' => 'success',
                 'state' => $state,
                 'error' => null,
-                'backup_path' => $backupPath,
+                'backup_path' => $backup?->path,
             ];
         } catch (\Throwable $e) {
-            $rollbackErrors = [];
-            $rollbackPerformed = false;
-
-            try {
-                if ($preCommit !== '') {
-                    $this->expectSuccess($this->runAllowedCommand('git_reset_hard', ['commit' => $preCommit]), 'git_reset_hard');
-                }
-                if ($backupPath !== null) {
-                    $this->restoreDatabase($backupPath);
-                }
-
-                $rollbackPerformed = true;
-            } catch (\Throwable $rollbackError) {
-                $rollbackErrors[] = $rollbackError->getMessage();
-            }
+            $rollbackErrors = $this->rollBack($preCommit, $backup, $composerChanged);
+            $rollbackPerformed = $backup !== null && $rollbackErrors === [];
 
             $postRollbackState = $this->safeCurrentRepositoryState();
             $errorMessage = $e->getMessage();
@@ -357,6 +350,7 @@ final class UpdaterService
                 'error' => $e->getMessage(),
                 'rollback_performed' => $rollbackPerformed,
                 'rollback_errors' => $rollbackErrors,
+                'backup_path' => $backup?->path,
             ]);
 
             if ($rollbackPerformed) {
@@ -368,11 +362,43 @@ final class UpdaterService
                 'status' => $status,
                 'state' => $state,
                 'error' => $errorMessage,
-                'backup_path' => $backupPath,
+                'backup_path' => $backup?->path,
             ];
         } finally {
             $this->releaseLock($lock);
         }
+    }
+
+    /**
+     * Every step is tried, also after one that failed. The code comes first: the new code would apply its migrations again.
+     *
+     * @param DatabaseBackup|null $backup Made right before the first change
+     * @return array<int, string> Problems; empty if code and database are as before
+     */
+    private function rollBack(string $commit, ?DatabaseBackup $backup, bool $composerChanged): array
+    {
+        if ($backup === null) {
+            // The update has not begun. A reset would only delete local changes.
+            return [];
+        }
+
+        $steps = [fn () => $this->expectSuccess($this->runAllowedCommand('git_reset_hard', ['commit' => $commit]), 'git_reset_hard')];
+        if ($composerChanged) {
+            $steps[] = fn () => $this->expectSuccess($this->runAllowedCommand('composer_install'), 'composer_install');
+        }
+        // Without a migration there is nothing to restore, and scans and accounts from the last minutes stay.
+        $steps[] = static fn () => $backup->isOutdated() ? $backup->restore() : null;
+
+        $errors = [];
+        foreach ($steps as $step) {
+            try {
+                $step();
+            } catch (\Throwable $e) {
+                $errors[] = $e->getMessage();
+            }
+        }
+
+        return $errors;
     }
 
     /**
@@ -530,9 +556,7 @@ final class UpdaterService
     {
         $lockPath = $this->rootPath . '/storage/updater/update.lock';
         $dir = dirname($lockPath);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0775, true);
-        }
+        PrivateFiles::directory($dir);
 
         $fp = fopen($lockPath, 'c+');
         if ($fp === false) {
@@ -558,43 +582,6 @@ final class UpdaterService
 
         flock($lock, LOCK_UN);
         fclose($lock);
-    }
-
-    private function backupDatabase(): string
-    {
-        $dbPath = $this->config->string('DB_ABSOLUTE_PATH');
-        if ($dbPath === '' || !is_file($dbPath)) {
-            throw new \RuntimeException('database_file_not_found');
-        }
-
-        $this->db->pdo()->exec('PRAGMA wal_checkpoint(TRUNCATE)');
-
-        $backupDir = $this->rootPath . '/storage/updater/backups';
-        if (!is_dir($backupDir)) {
-            mkdir($backupDir, 0775, true);
-        }
-
-        $backupPath = sprintf('%s/app.sqlite.%s.bak', $backupDir, gmdate('Ymd_His'));
-
-        if (!copy($dbPath, $backupPath)) {
-            throw new \RuntimeException('database_backup_failed');
-        }
-
-        return $backupPath;
-    }
-
-    private function restoreDatabase(string $backupPath): void
-    {
-        $dbPath = $this->config->string('DB_ABSOLUTE_PATH');
-        if ($dbPath === '' || !is_file($backupPath)) {
-            throw new \RuntimeException('database_restore_source_missing');
-        }
-
-        $this->db->pdo()->exec('PRAGMA wal_checkpoint(TRUNCATE)');
-
-        if (!copy($backupPath, $dbPath)) {
-            throw new \RuntimeException('database_restore_failed');
-        }
     }
 
     /**

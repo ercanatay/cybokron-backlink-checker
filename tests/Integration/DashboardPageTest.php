@@ -52,7 +52,7 @@ return static function (TestRunner $t): void {
             'href="/scans/6"',
         ]);
 
-        $response = $request('/projects', ['method' => 'POST', 'session' => $user([]), 'post' => ['name' => '', 'root_domain' => 'new.example'], 'sql' => $data]);
+        $response = $request('/projects', ['method' => 'POST', 'session' => $user(['editor']), 'post' => ['name' => '', 'root_domain' => 'new.example'], 'sql' => $data]);
         $t->assertSame(422, $response['status']);
         $contains($response, [
             'Project name is required',
@@ -61,6 +61,25 @@ return static function (TestRunner $t): void {
             'name="retention_days" value="45" readonly',
             'name="telemetry" value="1" checked disabled>',
         ], ['id="updater"']);
+    });
+
+    $t->test('only editors and administrators create projects', static function () use ($t, $request, $contains, $user): void {
+        $locked = 'Only an editor or administrator can create projects.';
+        $post = ['name' => 'P', 'root_domain' => 'example.com'];
+        $token = "INSERT INTO api_tokens(user_id, name, token_hash, scopes, created_at) VALUES (1, 'T', '" . hash('sha256', 'bct_test') . "', '[\"*\"]', '2026-01-01')";
+        foreach (['admin' => true, 'editor' => true, 'viewer' => false, '' => false] as $role => $isAllowed) {
+            $roles = array_filter([$role]);
+            $grant = ['DELETE FROM user_roles', $token, "INSERT INTO user_roles(user_id, role_id, created_at) SELECT 1, id, '2026-01-01' FROM roles WHERE name = '{$role}'"];
+            $count = ['sql' => $grant, 'query' => 'SELECT COUNT(*) AS c FROM projects'];
+
+            $web = $request('/projects', ['method' => 'POST', 'session' => $user($roles), 'post' => $post] + $count);
+            $api = $request('/api/v1/projects', ['method' => 'POST', 'post' => $post, 'server' => ['HTTP_AUTHORIZATION' => 'Bearer bct_test']] + $count);
+            $t->assertSame($isAllowed ? [302, 1, 201, 1] : [403, 0, 403, 0], [$web['status'], (int) $web['rows'][0]['c'], $api['status'], (int) $api['rows'][0]['c']], 'role ' . $role);
+
+            $page = $request('/dashboard', ['session' => $user($roles), 'sql' => $grant]);
+            $contains($page, $isAllowed ? ['Create your first project'] : [$locked, 'Ask a project admin to add you as a member.'], $isAllowed ? [$locked] : ['Create your first project']);
+            $t->assertSame(!$isAllowed, preg_match('~action="/projects">\s*<input[^>]*>\s*<fieldset disabled>~', $page['body']) === 1);
+        }
     });
 
     $t->test('only an administrator sees the updater and can edit global settings', static function () use ($t, $request, $contains, $user, $data): void {
@@ -104,7 +123,7 @@ return static function (TestRunner $t): void {
             "<p class=\"muted break\">Welcome back, \u{2068}Ada &lt;A&gt;\u{2069}.",
             '<strong class="break"><bdi>Acme &lt;Inc.&gt;</bdi></strong>',
             'www<wbr>.example<wbr>.com',
-            '<th scope="col" style="width:14%">Role</th>',
+            '<th scope="col" class="w-14">Role</th>',
             '<span class="tag role">Editor</span>',
             "<p class=\"muted small break\">The last 10 scans in \u{2068}Acme &lt;Inc.&gt;\u{2069}.",
             '<span class="badge running">',
@@ -123,12 +142,12 @@ return static function (TestRunner $t): void {
 
     $t->test('empty dashboard explains the next step', static function () use ($request, $contains, $user, $data): void {
         $contains(
-            $request('/dashboard', ['session' => $user([])]),
+            $request('/dashboard', ['session' => $user(['editor'])]),
             ['No projects found.', 'Create your first project', 'No scans yet.'],
             ['The last 10 scans', '<table']
         );
         $contains(
-            $request('/dashboard', ['session' => $user([]), 'sql' => [$data[0], $data[1]]]),
+            $request('/dashboard', ['session' => $user(['editor']), 'sql' => [$data[0], $data[1]]]),
             ['The last 10 scans', 'No scans yet.', 'Open a project to queue its first scan.']
         );
     });
@@ -174,7 +193,9 @@ return static function (TestRunner $t): void {
         );
     });
 
-    $t->test('slash shortcut skips hidden fields', static function () use ($request, $contains, $user): void {
-        $contains($request('/dashboard', ['session' => $user([])]), ['querySelector(\'input:not([type="hidden"]), textarea\')']);
+    $t->test('slash shortcut skips hidden fields', static function () use ($t, $request, $contains, $user): void {
+        $contains($request('/dashboard', ['session' => $user([])]), ['<script src="/assets/dashboard.js?v=']);
+        $script = (string) file_get_contents(dirname(__DIR__, 2) . '/public/assets/dashboard.js');
+        $t->assertTrue(str_contains($script, 'querySelector(\'input:not([type="hidden"]), textarea\')'));
     });
 };

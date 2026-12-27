@@ -65,9 +65,10 @@ final class TestServer
      *
      * @param string|null $body URL-encoded form fields; makes the request a POST
      * @param array<int, string> $headers
+     * @param bool $isHead Sends a HEAD request
      * @return array{status: int, headers: array<string, string>, body: string}
      */
-    public function request(string $path, ?string $body = null, array $headers = []): array
+    public function request(string $path, ?string $body = null, array $headers = [], bool $isHead = false): array
     {
         $received = [];
         curl_reset($this->client);
@@ -85,7 +86,7 @@ final class TestServer
 
                 return strlen($line);
             },
-        ] + ($body === null ? [] : [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body]));
+        ] + ($isHead ? [CURLOPT_NOBODY => true] : []) + ($body === null ? [] : [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body]));
         $content = (string) curl_exec($this->client);
 
         return ['status' => (int) curl_getinfo($this->client, CURLINFO_RESPONSE_CODE), 'headers' => $received, 'body' => $content];

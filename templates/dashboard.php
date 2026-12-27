@@ -10,6 +10,7 @@
  * @var array{retention_days: int, telemetry_enabled: bool} $settingsForm
  * @var array{config: array<string, mixed>, state: array<string, mixed>}|null $updater Null unless the user is an administrator
  * @var bool $isAdmin Global administrator
+ * @var bool $canCreateProjects
  */
 $invalid = static fn (string $field): string => $errorField === $field ? ' aria-invalid="true"' : '';
 ?>
@@ -40,11 +41,11 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
 
   <?php if ($newToken !== null): ?>
     <div class="token" role="alert">
-      <p style="font-weight:600;color:var(--strong)"><?= $e($t('api.token_created')) ?></p>
+      <p><strong><?= $e($t('api.token_created')) ?></strong></p>
       <div class="token-row">
         <code class="mono break" dir="ltr" id="new-token"><?= $e($newToken) ?></code>
         <?php /* Shown by the script below: it cannot work without JavaScript. */ ?>
-        <button type="button" class="btn quiet" style="display:none" data-copy="new-token" data-copied="<?= $e($t('api.copied')) ?>"><?= $partial('icon', ['name' => 'copy']) ?><span data-label><?= $e($t('api.copy')) ?></span></button>
+        <button type="button" class="btn quiet" hidden data-copy="new-token" data-copied="<?= $e($t('api.copied')) ?>"><?= $partial('icon', ['name' => 'copy']) ?><span data-label><?= $e($t('api.copy')) ?></span></button>
       </div>
     </div>
   <?php endif; ?>
@@ -53,16 +54,16 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
     <div class="pad">
       <div class="panel-h"><h2><?= $e($t('nav.projects')) ?></h2></div>
       <?php if ($projects === []): ?>
-        <div class="empty"><p><?= $e($t('project.no_projects')) ?></p><p class="muted"><?= $e($t('project.empty_help')) ?></p></div>
+        <div class="empty"><p><?= $e($t('project.no_projects')) ?></p><p class="muted"><?= $e($t($canCreateProjects ? 'project.empty_help' : 'project.empty_viewer_help')) ?></p></div>
       <?php else: ?>
         <table class="tbl stack projects">
           <caption class="sr"><?= $e($t('nav.projects')) ?></caption>
           <thead>
             <tr>
-              <th scope="col" style="width:40%"><?= $e($t('project.name')) ?></th>
-              <th scope="col" style="width:32%"><?= $e($t('project.root_domain')) ?></th>
-              <th scope="col" style="width:14%"><?= $e($t('project.role')) ?></th>
-              <th scope="col" style="width:14%"><?= $e($t('common.actions')) ?></th>
+              <th scope="col" class="w-40"><?= $e($t('project.name')) ?></th>
+              <th scope="col" class="w-32"><?= $e($t('project.root_domain')) ?></th>
+              <th scope="col" class="w-14"><?= $e($t('project.role')) ?></th>
+              <th scope="col" class="w-14"><?= $e($t('common.actions')) ?></th>
             </tr>
           </thead>
           <tbody>
@@ -85,7 +86,8 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
       <?php endif; ?>
       <form method="post" action="/projects">
         <input type="hidden" name="_csrf" value="<?= $e($csrfToken) ?>">
-        <fieldset>
+        <fieldset<?= $canCreateProjects ? '' : ' disabled' ?>>
+          <?= $canCreateProjects ? '' : $partial('flash', ['type' => 'warn', 'icon' => 'lock', 'role' => 'note', 'message' => $t('project.create_locked')]) ?>
           <div class="f">
             <label for="project-name"><?= $e($t('project.name')) ?></label>
             <input id="project-name" type="text" name="name" value="<?= $e($projectForm['name']) ?>" required dir="auto"<?= $invalid('name') ?>>
@@ -119,11 +121,11 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
         <caption class="sr"><?= $e($t('dashboard.latest_scans')) ?></caption>
         <thead>
           <tr>
-            <th scope="col" style="width:14%"><?= $e($t('scan.id')) ?></th>
-            <th scope="col" style="width:18%"><?= $e($t('scan.status')) ?></th>
-            <th scope="col" class="num" style="width:14%"><?= $e($t('scan.total_targets')) ?></th>
-            <th scope="col" style="width:28%"><?= $e($t('scan.processed_targets')) ?></th>
-            <th scope="col" style="width:26%"><?= $e($t('scan.created_at')) ?></th>
+            <th scope="col" class="w-14"><?= $e($t('scan.id')) ?></th>
+            <th scope="col" class="w-18"><?= $e($t('scan.status')) ?></th>
+            <th scope="col" class="num w-14"><?= $e($t('scan.total_targets')) ?></th>
+            <th scope="col" class="w-28"><?= $e($t('scan.processed_targets')) ?></th>
+            <th scope="col" class="w-26"><?= $e($t('scan.created_at')) ?></th>
           </tr>
         </thead>
         <tbody>
@@ -194,39 +196,7 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
   <?php endif; ?>
 </main>
 <?= $partial('foot') ?>
-<?= $partial('form_submit_feedback') ?>
-<script>
-  document.addEventListener('keydown', (event) => {
-    if (event.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
-      const firstInput = document.querySelector('input:not([type="hidden"]), textarea');
-      if (firstInput) {
-        event.preventDefault();
-        firstInput.focus();
-      }
-    }
-  });
-
-  // The clipboard is only available on HTTPS and localhost.
-  const copyButton = document.querySelector('[data-copy]');
-  if (copyButton && navigator.clipboard) {
-    const label = copyButton.querySelector('[data-label]');
-    const copyText = label.textContent;
-    const token = document.getElementById(copyButton.dataset.copy);
-    let timer;
-    copyButton.style.display = '';
-    copyButton.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(token.textContent);
-      } catch {
-        // Blocked by the browser: select the token so that it can be copied by hand.
-        getSelection().selectAllChildren(token);
-        return;
-      }
-      label.textContent = copyButton.dataset.copied;
-      clearTimeout(timer);
-      timer = setTimeout(() => { label.textContent = copyText; }, 3000);
-    });
-  }
-</script>
+<?= $partial('script', ['name' => 'forms']) ?>
+<?= $partial('script', ['name' => 'dashboard']) ?>
 </body>
 </html>

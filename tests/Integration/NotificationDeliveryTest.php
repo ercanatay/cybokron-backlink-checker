@@ -5,9 +5,12 @@ declare(strict_types=1);
 use BacklinkChecker\Config\Config;
 use BacklinkChecker\Database\Database;
 use BacklinkChecker\Database\Migrator;
+use BacklinkChecker\Domain\Url\UrlNormalizer;
+use BacklinkChecker\Exceptions\ValidationException;
 use BacklinkChecker\Logging\JsonLogger;
 use BacklinkChecker\Services\HttpClient;
 use BacklinkChecker\Services\NotificationService;
+use BacklinkChecker\Services\ProjectService;
 use BacklinkChecker\Services\QueueService;
 use BacklinkChecker\Services\WebhookService;
 use BacklinkChecker\Tests\Support\FakeTransport;
@@ -103,6 +106,86 @@ return static function (TestRunner $t): void {
             $row = $ctx->db->fetchOne('SELECT * FROM webhook_deliveries');
             $t->assertSame([204, 1, 1], [(int) $row['status_code'], (int) $row['success'], (int) $row['attempt']]);
         }
+    });
+
+    $t->test('signature version 2 covers the time and the delivery', static function () use ($t, $setup, $hook): void {
+        $ctx = $setup('webhook', $hook, [['status' => 500], ['status' => 204], ['status' => 204]], 'project-secret-16');
+        ($ctx->notify)();
+        $deliver = static function () use ($ctx): void {
+            $job = $ctx->queue->reserveNext();
+            if (!$ctx->webhooks->deliverJob($job, json_decode($job['payload_json'], true))['success']) {
+                $ctx->queue->fail((int) $job['id'], 'failed');
+                $ctx->db->execute('UPDATE jobs SET available_at = ?', [gmdate('c')]);
+            } else {
+                $ctx->queue->complete((int) $job['id']);
+            }
+        };
+        $deliver();
+        $deliver();
+        ($ctx->notify)();
+        $deliver();
+
+        // What docs/API.md tells a receiver to do.
+        $accept = static function (int $request, string $secret, ?string $delivery = null, ?int $now = null) use ($ctx): bool {
+            $delivery ??= $ctx->transport->header($request, 'X-Backlink-Delivery');
+            $body = $ctx->transport->requests[$request][CURLOPT_POSTFIELDS];
+
+            return preg_match('/^t=(\d+),v2=([0-9a-f]{64})$/D', (string) $ctx->transport->header($request, 'X-Backlink-Signature-V2'), $match) === 1
+                && abs(($now ?? time()) - (int) $match[1]) <= 300
+                && hash_equals(hash_hmac('sha256', $match[1] . '.' . $delivery . '.' . $body, $secret), $match[2]);
+        };
+        foreach ([0, 1, 2] as $request) {
+            $t->assertSame([true, false, false, false], [
+                $accept($request, 'project-secret-16'),
+                $accept($request, 'global-secret'),
+                $accept($request, 'project-secret-16', 'another-delivery'),
+                $accept($request, 'project-secret-16', null, time() + 301),
+            ], 'request ' . $request);
+        }
+        $ids = array_map(static fn (int $i): ?string => $ctx->transport->header($i, 'X-Backlink-Delivery'), [0, 1, 2]);
+        $t->assertTrue($ids[0] !== null && $ids[0] === $ids[1] && $ids[1] !== $ids[2], 'a repeated attempt keeps its id, the next event has another one');
+    });
+
+    $t->test('every new webhook gets a secret of its own', static function () use ($t, $setup, $hook): void {
+        $ctx = $setup('email', 'a@example.com');
+        $projects = new ProjectService($ctx->db, new UrlNormalizer());
+        $ctx->db->execute("INSERT INTO projects(id, name, root_domain, created_by, created_at, updated_at) VALUES (2, 'Q', 'example.com', 1, '2026-01-01', '2026-01-01')");
+        $first = $projects->addNotification(1, 1, 'webhook', $hook);
+        $second = $projects->addNotification(2, 1, 'webhook', $hook);
+        $own = $projects->addNotification(1, 1, 'webhook', $hook, 'sixteen-letters-');
+        $t->assertTrue(preg_match('/^whsec_[0-9a-f]{48}$/D', (string) $first['new_secret']) === 1 && $first['new_secret'] !== $second['new_secret']);
+        $t->assertSame(null, $own['new_secret']);
+        $t->assertSame(null, $projects->addNotification(1, 1, 'slack', $hook, 'unused')['new_secret']);
+        foreach (['short', 'change_webhook_secret'] as $weak) {
+            try {
+                $projects->addNotification(1, 1, 'webhook', $hook, $weak);
+                $t->assertTrue(false, $weak . ' was accepted');
+            } catch (ValidationException $e) {
+                $t->assertSame('validation.secret', $e->details()['message_key']);
+            }
+        }
+
+        // The same body for both projects.
+        $transport = new FakeTransport([['status' => 204], ['status' => 204]]);
+        $webhooks = new WebhookService(new HttpClient(new Config([]), $transport), $ctx->db, new Config(['WEBHOOK_SIGNING_SECRET' => 'global-secret']));
+        foreach ([$first, $second] as $notification) {
+            $webhooks->deliver((array) $ctx->db->fetchOne('SELECT * FROM notifications WHERE id = ?', [$notification['id']]), ['event' => 'x']);
+        }
+        $t->assertTrue($transport->header(0, 'X-Backlink-Signature') !== $transport->header(1, 'X-Backlink-Signature'));
+
+        $rotated = $projects->rotateWebhookSecret($first['id']);
+        $t->assertTrue($rotated !== null && $rotated !== $first['new_secret']);
+        $t->assertSame($rotated, $ctx->db->fetchOne('SELECT secret FROM notifications WHERE id = ?', [$first['id']])['secret']);
+        $t->assertSame([null, null], [$projects->rotateWebhookSecret(1), $projects->rotateWebhookSecret(99)], 'email and unknown id');
+        $t->assertSame([true, false], [$projects->deleteNotification($first['id']), $projects->deleteNotification($first['id'])]);
+    });
+
+    $t->test('a webhook test never uses the shared secret', static function () use ($t, $setup, $hook): void {
+        $ctx = $setup('webhook', $hook, [['status' => 204], ['status' => 204]]);
+        $ctx->webhooks->deliver(['id' => 0, 'destination' => $hook, 'secret' => ''], ['event' => 'webhook.test']);
+        $ctx->webhooks->deliver(['id' => 0, 'destination' => $hook, 'secret' => 'own'], ['event' => 'webhook.test']);
+        $t->assertSame([null, null], [$ctx->transport->header(0, 'X-Backlink-Signature'), $ctx->transport->header(0, 'X-Backlink-Signature-V2')]);
+        $t->assertTrue($ctx->transport->header(1, 'X-Backlink-Signature') !== null && $ctx->transport->header(1, 'X-Backlink-Signature-V2') !== null);
     });
 
     $t->test('webhook is not signed with an empty or published secret', static function () use ($t, $setup, $hook): void {

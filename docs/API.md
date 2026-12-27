@@ -6,7 +6,9 @@ Authentication:
 - Obtain bearer token via `POST /api/v1/auth/login`
 - Send `Authorization: Bearer <token>`
 - Scope-based access is enforced.
-- The project role counts too: viewers can read, but not create or cancel scans and not add schedules (`403`).
+- `HEAD` works for every `GET` endpoint and returns only status and headers.
+- The project role counts too: viewers can read, but not create or cancel scans, not add schedules and not test webhooks (`403`).
+- A scan of a project without membership is answered like a missing one (`404`).
 
 ## Endpoints
 
@@ -50,7 +52,7 @@ Scopes: `projects:write`. Needs the project role `admin`; the last admin cannot 
 ```
 
 ### `POST /projects`
-Scopes: `projects:write`
+Scopes: `projects:write`. Needs the global role `admin` or `editor`.
 ```json
 {
   "name": "Main Campaign",
@@ -115,10 +117,37 @@ Scopes: `webhooks:test`
 ```json
 {
   "url": "https://hooks.example/test",
-  "secret": "optional-secret"
+  "secret": "optional-secret",
+  "project_id": 1
 }
 ```
+Needs the project role `editor` or `admin` in that project, or in any project if `project_id` is missing. Without `secret` the test is not signed.
+
 Response: `{"success": true, "status_code": 204}`, with status `502` if the delivery failed. `status_code` is 0 if there was no answer.
+
+## Webhook deliveries
+
+A finished scan sends a `POST` request with a JSON body to every webhook of the project. Failed deliveries are repeated.
+
+| Header | Content |
+| --- | --- |
+| `X-Backlink-Delivery` | Id of the delivery, the same for every attempt |
+| `X-Backlink-Signature-V2` | `t=<unix time>,v2=<signature>`; the signature is the HMAC-SHA256 of `<t>.<delivery id>.<body>` with the secret of the webhook, in hex |
+| `X-Backlink-Signature` | HMAC-SHA256 of the body only. For existing receivers; it cannot tell a repeated request from a new one |
+
+A receiver compares the signature in constant time, refuses requests older than five minutes, and remembers the ids it has handled for that time:
+```php
+$body = file_get_contents('php://input');
+$delivery = $_SERVER['HTTP_X_BACKLINK_DELIVERY'] ?? '';
+$isValid = preg_match('/^t=(\d+),v2=([0-9a-f]{64})$/D', $_SERVER['HTTP_X_BACKLINK_SIGNATURE_V2'] ?? '', $match) === 1
+    && abs(time() - (int) $match[1]) <= 300
+    && hash_equals(hash_hmac('sha256', $match[1] . '.' . $delivery . '.' . $body, $secret), $match[2]);
+if (!$isValid) {
+    http_response_code(401);
+    exit;
+}
+// Stop here with status 200 if $delivery was handled before.
+```
 
 ## Error Schema
 ```json

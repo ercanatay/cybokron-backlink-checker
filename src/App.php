@@ -14,6 +14,7 @@ use BacklinkChecker\Domain\Url\LinkClassifier;
 use BacklinkChecker\Domain\Url\UrlNormalizer;
 use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Exceptions\InvalidInputException;
+use BacklinkChecker\Exceptions\LoginLimitException;
 use BacklinkChecker\Http\RateLimiter;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Responder;
@@ -21,6 +22,7 @@ use BacklinkChecker\Http\Response;
 use BacklinkChecker\Http\Router;
 use BacklinkChecker\Http\SecurityHeaders;
 use BacklinkChecker\Http\SessionManager;
+use BacklinkChecker\Http\TrustedProxies;
 use BacklinkChecker\I18n\LocaleDetector;
 use BacklinkChecker\I18n\Translator;
 use BacklinkChecker\Logging\JsonLogger;
@@ -33,6 +35,7 @@ use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\BacklinkAnalyzerService;
 use BacklinkChecker\Services\ExportService;
 use BacklinkChecker\Services\HttpClient;
+use BacklinkChecker\Services\LoginService;
 use BacklinkChecker\Services\NotificationService;
 use BacklinkChecker\Services\ProjectService;
 use BacklinkChecker\Services\ProviderCacheService;
@@ -46,6 +49,8 @@ use BacklinkChecker\Services\TelemetryService;
 use BacklinkChecker\Services\TokenAuthService;
 use BacklinkChecker\Services\UpdaterService;
 use BacklinkChecker\Services\WebhookService;
+use BacklinkChecker\Support\PrivateFiles;
+use BacklinkChecker\Support\Uuid;
 use BacklinkChecker\Support\ViewFormatter;
 use BacklinkChecker\Support\ViewRenderer;
 
@@ -54,13 +59,16 @@ final class App
     private Config $config;
     private Database $db;
     private JsonLogger $logger;
+    private TrustedProxies $proxies;
     private SessionManager $session;
     private Router $router;
     private Responder $responder;
     private RateLimiter $rateLimiter;
     private AuthService $auth;
+    private AuditService $audit;
     private WebController $web;
     private ApiController $api;
+    private ProjectService $projectService;
     private ScanService $scanService;
     private QueueService $queue;
     private ScheduleService $scheduleService;
@@ -76,6 +84,7 @@ final class App
         $this->config = Config::build($this->rootPath);
         date_default_timezone_set($this->config->string('APP_TIMEZONE', 'UTC'));
 
+        $this->restrictDataFolders();
         $this->logger = new JsonLogger($this->config->string('LOG_ABSOLUTE_PATH'));
         $this->db = new Database($this->config->string('DB_ABSOLUTE_PATH'));
 
@@ -83,7 +92,8 @@ final class App
         $migrator->migrate();
 
         $this->session = new SessionManager($this->config);
-        $this->session->start();
+        $this->proxies = new TrustedProxies($this->config);
+        $this->session->start(Request::isHttps($this->proxies->apply($_SERVER)));
         $this->rateLimiter = new RateLimiter($this->db);
 
         $passwordHasher = new PasswordHasher();
@@ -101,6 +111,7 @@ final class App
         $settings = new SettingsService($this->db);
         $telemetry = new TelemetryService($this->config, $this->db);
         $audit = new AuditService($this->db);
+        $login = new LoginService($this->db, $this->config, $auth, $audit, $this->rateLimiter);
         $updater = new UpdaterService($this->config, $this->db, $settings, $queue, $this->logger, $this->rootPath);
 
         $projectService = new ProjectService($this->db, $normalizer);
@@ -122,6 +133,7 @@ final class App
         );
 
         $exports = new ExportService($this->db, $this->config);
+        $retention = new RetentionService($this->db, $this->config, $settings, $exports);
         $tokenService = new TokenService($this->db, $this->config->int('API_TOKEN_TTL_DAYS', 90));
         $this->tokenService = $tokenService;
         $tokenAuth = new TokenAuthService($tokenService, $auth);
@@ -155,6 +167,7 @@ final class App
             $this->db,
             $this->session,
             $auth,
+            $login,
             $projectService,
             $scanService,
             $exports,
@@ -166,11 +179,13 @@ final class App
             $csrf,
             $translator,
             $viewRenderer,
-            $updater
+            $updater,
+            $retention,
+            $this->rateLimiter
         );
 
         $this->api = new ApiController(
-            $auth,
+            $login,
             $tokenService,
             $tokenAuth,
             $projectService,
@@ -187,11 +202,13 @@ final class App
 
         $this->responder = new Responder();
 
+        $this->audit = $audit;
+        $this->projectService = $projectService;
         $this->scanService = $scanService;
         $this->queue = $queue;
         $this->scheduleService = $scheduleService;
         $this->webhookService = $webhookService;
-        $this->retentionService = new RetentionService($this->db, $this->config);
+        $this->retentionService = $retention;
         $this->updaterService = $updater;
         $this->translator = $translator;
     }
@@ -199,24 +216,46 @@ final class App
     public function run(?Request $request = null): void
     {
         $request = $request ?? Request::fromGlobals();
-        $correlationId = $request->header('X-Correlation-Id') ?: \BacklinkChecker\Support\Uuid::v4();
+        $request = $request->withServer($this->proxies->apply($request->server));
+        // HEAD asks for the headers of the same GET request, so everything below handles it as one.
+        $isHead = $request->method() === 'HEAD';
+        if ($isHead) {
+            $request = $request->withServer(['REQUEST_METHOD' => 'GET'] + $request->server);
+        }
+        $session = $_SESSION ?? [];
+        $correlationId = (string) $request->header('X-Correlation-Id');
+        // The id ends up in logs, headers and pages, so a caller may only choose a plain one.
+        if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $correlationId) !== 1) {
+            $correlationId = Uuid::v4();
+        }
+        $this->audit->setRequest($request, $correlationId);
 
         // Buffered output cannot send the headers early, and headers set first survive a fatal error in a handler.
         ob_start();
         try {
-            SecurityHeaders::send(['X-Correlation-Id' => $correlationId]);
+            SecurityHeaders::send($this->transportHeaders($request) + ['X-Correlation-Id' => $correlationId]);
             $this->handle($request, $correlationId);
         } finally {
+            if ($isHead) {
+                ob_clean();
+                // Nobody sees the page, so messages, new tokens and new secrets wait for the next one.
+                $_SESSION = $session;
+            }
             ob_end_flush();
         }
     }
 
     private function handle(Request $request, string $correlationId): void
     {
-        if ($this->config->bool('SECURITY_FORCE_HTTPS', false)
-            && ($request->server['HTTPS'] ?? 'off') !== 'on'
-            && php_sapi_name() !== 'cli-server') {
-            $this->responder->emit(Response::redirect('https://' . $request->host() . $request->path(), 301), $this->securityHeaders($correlationId));
+        $allowedHosts = $this->allowedHosts();
+        if ($allowedHosts !== [] && !in_array($request->hostName(), $allowedHosts, true)) {
+            $this->logger->warning('host_rejected', ['host' => $request->host(), 'correlation_id' => $correlationId]);
+            $this->responder->emit(Response::html('<h1>400 Bad Request</h1>', 400), $this->securityHeaders($correlationId));
+            return;
+        }
+
+        if ($this->config->bool('SECURITY_FORCE_HTTPS', false) && !$request->isSecure() && php_sapi_name() !== 'cli-server') {
+            $this->responder->emit(Response::redirect('https://' . $this->httpsAuthority($request) . $request->path(), 301), $this->securityHeaders($correlationId));
             return;
         }
 
@@ -227,15 +266,10 @@ final class App
 
             // The limit belongs to the matched route, so no spelling of the address can avoid it.
             if (($matched['rate_limit'] ?? null) === 'login') {
-                if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900)) {
-                    if ($isApi) {
-                        $this->emitJsonError('rate_limited', 'Too many login attempts', 429, $correlationId);
-                    } else {
-                        $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
-                    }
-                    return;
+                if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900, $this->logLimit('login'))) {
+                    throw new LoginLimitException('Too many login attempts');
                 }
-            } elseif ($isApi && !$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60)) {
+            } elseif ($isApi && !$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60, $this->logLimit('api'))) {
                 $this->emitJsonError('rate_limited', 'Too many API requests', 429, $correlationId);
                 return;
             }
@@ -262,6 +296,13 @@ final class App
             }
 
             $this->emitErrorPage(400, 'errors.invalid_input', $correlationId, 'errors.title_500');
+        } catch (LoginLimitException $e) {
+            if (str_starts_with($request->path(), '/api/')) {
+                $this->emitJsonError('rate_limited', $e->getMessage(), 429, $correlationId);
+                return;
+            }
+
+            $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
         } catch (\RuntimeException $e) {
             if (str_starts_with($request->path(), '/api/')) {
                 $isAuth = $e->getMessage() === 'Unauthorized' || $e->getMessage() === 'Authentication required';
@@ -303,6 +344,11 @@ final class App
         return $this->queue;
     }
 
+    public function projects(): ProjectService
+    {
+        return $this->projectService;
+    }
+
     public function scans(): ScanService
     {
         return $this->scanService;
@@ -321,6 +367,11 @@ final class App
     public function retention(): RetentionService
     {
         return $this->retentionService;
+    }
+
+    public function audit(): AuditService
+    {
+        return $this->audit;
     }
 
     public function auth(): AuthService
@@ -351,6 +402,24 @@ final class App
     public function updater(): UpdaterService
     {
         return $this->updaterService;
+    }
+
+    /**
+     * Folders outside of the application may belong to others, and the application folder itself has to stay readable.
+     */
+    private function restrictDataFolders(): void
+    {
+        $folders = [
+            dirname($this->config->string('DB_ABSOLUTE_PATH')),
+            dirname($this->config->string('LOG_ABSOLUTE_PATH')),
+            $this->config->string('EXPORT_ABSOLUTE_PATH'),
+            $this->rootPath . '/storage/updater',
+        ];
+        foreach ($folders as $folder) {
+            if (str_starts_with(rtrim($folder, '/'), $this->rootPath . '/')) {
+                PrivateFiles::restrict($folder);
+            }
+        }
     }
 
     private function registerRoutes(): void
@@ -399,12 +468,60 @@ final class App
         $this->router->add('GET', '/health', fn(Request $r, array $p = []) => Response::json(['status' => 'ok', 'time' => gmdate('c')]));
     }
 
+    private function logLimit(string $limit): \Closure
+    {
+        return fn () => $this->audit->log(null, 'rate_limit.exceeded', null, null, ['limit' => $limit]);
+    }
+
     /**
      * @return array<string, string>
      */
     private function securityHeaders(string $correlationId): array
     {
         return SecurityHeaders::ALL + ['X-Correlation-Id' => $correlationId];
+    }
+
+    /**
+     * Tells the browser to use HTTPS only from now on. "localhost" is left out: the rule would hit every other project on it.
+     *
+     * @return array<string, string>
+     */
+    private function transportHeaders(Request $request): array
+    {
+        $isLocal = $request->hostName() === 'localhost' || str_ends_with($request->hostName(), '.localhost');
+        if (!$request->isSecure() || $isLocal) {
+            return [];
+        }
+
+        return ['Strict-Transport-Security' => 'max-age=' . max(0, $this->config->int('SECURITY_HSTS_SECONDS', 31536000))];
+    }
+
+    /**
+     * Names in APP_ALLOWED_HOSTS and the one of APP_URL. Empty if APP_ALLOWED_HOSTS is not set, then every name is accepted.
+     *
+     * @return array<int, string>
+     */
+    private function allowedHosts(): array
+    {
+        $hosts = $this->config->list('APP_ALLOWED_HOSTS');
+
+        return $hosts === [] ? [] : array_map(Request::nameOf(...), [...$hosts, (string) parse_url($this->config->string('APP_URL'), PHP_URL_HOST)]);
+    }
+
+    /**
+     * Host for the redirect to HTTPS. It comes from the configuration; the Host header may be forged and end up in a shared cache.
+     */
+    private function httpsAuthority(Request $request): string
+    {
+        if (in_array($request->hostName(), $this->allowedHosts(), true)) {
+            return $request->hostName();
+        }
+
+        $url = parse_url($this->config->string('APP_URL')) ?: [];
+        // The port of an http address does not speak HTTPS.
+        $port = isset($url['port']) && strtolower($url['scheme'] ?? '') === 'https' ? ':' . $url['port'] : '';
+
+        return ($url['host'] ?? 'localhost') . $port;
     }
 
     /**

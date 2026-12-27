@@ -21,6 +21,7 @@ switch ($command) {
 
     case 'apply':
         $result = $updater->runApply();
+        $app->audit()->log(null, 'updater.apply.finished', 'updater', null, ['status' => $result['status'], 'error' => $result['error']]);
         echo json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
         exit(($result['ok'] ?? false) ? 0 : 1);
 
