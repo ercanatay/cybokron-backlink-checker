@@ -73,7 +73,7 @@ return static function (TestRunner $t): void {
             $t->assertSame(1, count($response['rows']), $path . ' has one entry, status ' . $response['status']);
             $entry = $response['rows'][0];
             $t->assertSame([1, $action, $type, $id, $metadata], [(int) $entry['user_id'], $entry['action'], $entry['target_type'], $entry['target_id'], json_decode((string) $entry['metadata_json'], true)], $path);
-            $t->assertSame(['8.8.8.8', 255], [$entry['ip_address'], mb_strlen((string) $entry['user_agent'], 'UTF-8')], $path);
+            $t->assertSame(['8.8.8.8', 255], [$entry['ip_address'], preg_match_all('/./us', (string) $entry['user_agent'])], $path);
             $t->assertTrue(!str_contains((string) json_encode($entry, JSON_THROW_ON_ERROR), 'private'), $path . ' keeps secrets out');
         }
 
@@ -89,7 +89,7 @@ return static function (TestRunner $t): void {
         $audit->setRequest(new Request(['REMOTE_ADDR' => '8.8.8.8', 'HTTP_USER_AGENT' => "a\xffb"], [], [], [], ''), 'c1');
         $audit->log(null, 'x', null, null, ['value' => "a\xffb"]);
         $entry = $db->fetchOne('SELECT user_agent, metadata_json FROM audit_logs');
-        $t->assertSame(['a?b', "a\u{FFFD}b"], [$entry['user_agent'], json_decode($entry['metadata_json'], true)['value']]);
+        $t->assertSame(["a\u{FFFD}b", "a\u{FFFD}b"], [$entry['user_agent'], json_decode($entry['metadata_json'], true)['value']]);
         $db = $audit = null;
         array_map('unlink', glob($dir . '/*') ?: []);
         rmdir($dir);

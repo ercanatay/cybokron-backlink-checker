@@ -26,7 +26,8 @@ final class AuditService
     public function setRequest(Request $request, string $correlationId): void
     {
         $this->ip = $request->ip();
-        $this->userAgent = mb_substr(mb_scrub($request->userAgent(), 'UTF-8'), 0, 255, 'UTF-8');
+        preg_match('/^.{0,255}/us', (string) \UConverter::transcode($request->userAgent(), 'UTF-8', 'UTF-8'), $userAgent);
+        $this->userAgent = $userAgent[0] ?? '';
         $this->correlationId = $correlationId;
     }
 
