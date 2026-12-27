@@ -16,7 +16,7 @@ Services:
 
 ## Option B: Shared hosting
 1. Upload repository files.
-2. Point document root to `public/`. On Apache, `public/.htaccess` provides the front controller (requires `mod_rewrite` and `AllowOverride All`).
+2. Point document root to `public/`. On Apache, `public/.htaccess` provides the front controller (requires `mod_rewrite` and `AllowOverride All`). With any other document root the pages load without styles, because `/assets/` is served from `public/assets/`.
 3. Ensure PHP 8.2+ with extensions: `pdo_sqlite`, `curl`, `dom`, `intl`.
 4. Copy `.env.example` to `.env`, configure secrets.
 5. Run migrations once: `php bin/migrate.php`.
