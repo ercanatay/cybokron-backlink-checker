@@ -217,6 +217,12 @@ final class App
     {
         $request = $request ?? Request::fromGlobals();
         $request = $request->withServer($this->proxies->apply($request->server));
+        // HEAD asks for the headers of the same GET request, so everything below handles it as one.
+        $isHead = $request->method() === 'HEAD';
+        if ($isHead) {
+            $request = $request->withServer(['REQUEST_METHOD' => 'GET'] + $request->server);
+        }
+        $session = $_SESSION ?? [];
         $correlationId = (string) $request->header('X-Correlation-Id');
         // The id ends up in logs, headers and pages, so a caller may only choose a plain one.
         if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $correlationId) !== 1) {
@@ -230,6 +236,11 @@ final class App
             SecurityHeaders::send($this->transportHeaders($request) + ['X-Correlation-Id' => $correlationId]);
             $this->handle($request, $correlationId);
         } finally {
+            if ($isHead) {
+                ob_clean();
+                // Nobody sees the page, so messages, new tokens and new secrets wait for the next one.
+                $_SESSION = $session;
+            }
             ob_end_flush();
         }
     }
