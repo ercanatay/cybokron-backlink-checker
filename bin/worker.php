@@ -14,6 +14,14 @@ $count = 0;
 $idleLoops = 0;
 
 while (true) {
+    foreach ($queue->recoverStale() as $deadJob) {
+        $logger->error('worker.job.abandoned', ['job_id' => (int) $deadJob['id'], 'type' => (string) $deadJob['type']]);
+        if ((string) $deadJob['type'] === 'scan.run') {
+            $deadPayload = json_decode((string) $deadJob['payload_json'], true);
+            $app->scans()->failScan((int) ($deadPayload['scan_id'] ?? 0), (string) $deadJob['last_error']);
+        }
+    }
+
     $job = $queue->reserveNext();
     if ($job === null) {
         if ($iterations > 0) {
@@ -41,7 +49,7 @@ while (true) {
         if ((string) $job['type'] === 'scan.run') {
             $scanId = (int) ($payload['scan_id'] ?? 0);
             if ($scanId > 0) {
-                $app->scans()->processScan($scanId);
+                $app->scans()->processScan($scanId, static fn () => $queue->touch((int) $job['id']));
             }
             $queue->complete((int) $job['id']);
             $logger->info('worker.scan.completed', ['job_id' => (int) $job['id'], 'scan_id' => $scanId]);
@@ -75,7 +83,7 @@ while (true) {
         }
 
         if ((string) $job['type'] === 'updater.apply') {
-            $result = $app->updater()->runApply();
+            $result = $app->updater()->runApply((string) ($payload['commit'] ?? ''));
             $queue->complete((int) $job['id']);
             $logger->info('worker.updater.apply.completed', [
                 'job_id' => (int) $job['id'],

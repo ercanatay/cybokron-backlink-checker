@@ -4,44 +4,38 @@ declare(strict_types=1);
 
 namespace BacklinkChecker\Http;
 
-use BacklinkChecker\Exceptions\AuthenticationException;
-use BacklinkChecker\Exceptions\AuthorizationException;
-use BacklinkChecker\Services\AuthService;
-use BacklinkChecker\Services\TokenAuthService;
-
+/**
+ * What a user may do in a project they are a member of. The web pages and the API ask the same questions here.
+ */
 final class Authz
 {
-    public function __construct(
-        private readonly SessionManager $session,
-        private readonly AuthService $authService,
-        private readonly ?TokenAuthService $tokenAuth = null
-    ) {
+    /**
+     * @param array<string, mixed> $user
+     */
+    public static function isAdmin(array $user): bool
+    {
+        $roles = $user['roles'] ?? [];
+
+        return is_array($roles) && in_array('admin', $roles, true);
     }
 
     /**
-     * @return array<string, mixed>
+     * Queue and cancel scans, add schedules and notifications. Viewers only read.
+     *
+     * @param array<string, mixed> $project Project with the membership_role of $user
+     * @param array<string, mixed> $user
      */
-    public function requireUser(): array
+    public static function canEditProject(array $project, array $user): bool
     {
-        $user = $this->session->user();
-        if ($user === null) {
-            throw new AuthenticationException();
-        }
-
-        return $user;
+        return self::isAdmin($user) || in_array($project['membership_role'] ?? null, ['admin', 'editor'], true);
     }
 
-    public function ensureRole(int $userId, string $role): void
+    /**
+     * @param array<string, mixed> $project Project with the membership_role of $user
+     * @param array<string, mixed> $user
+     */
+    public static function canManageMembers(array $project, array $user): bool
     {
-        if (!$this->authService->hasRole($userId, $role)) {
-            throw new AuthorizationException();
-        }
-    }
-
-    public function canManageProject(array $project, array $user): bool
-    {
-        $role = (string) ($project['membership_role'] ?? 'viewer');
-
-        return in_array($role, ['admin', 'editor'], true) || in_array('admin', $user['roles'] ?? [], true);
+        return self::isAdmin($user) || ($project['membership_role'] ?? null) === 'admin';
     }
 }

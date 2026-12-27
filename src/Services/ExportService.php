@@ -91,23 +91,34 @@ final class ExportService
 
         foreach ($rows as $row) {
             fputcsv($fh, [
-                $row['source_url'] ?? '',
-                $row['source_domain'] ?? '',
-                $row['final_url'] ?? '',
+                $this->plainText($row['source_url'] ?? ''),
+                $this->plainText($row['source_domain'] ?? ''),
+                $this->plainText($row['final_url'] ?? ''),
                 $row['http_status'] ?? '',
                 (int) ($row['robots_noindex'] ?? 0) === 1 ? 'Yes' : 'No',
                 (int) ($row['x_robots_noindex'] ?? 0) === 1 ? 'Yes' : 'No',
                 (int) ($row['backlink_found'] ?? 0) === 1 ? 'Yes' : 'No',
                 $row['best_link_type'] ?? 'none',
-                $row['anchor_text'] ?? '',
+                $this->plainText($row['anchor_text'] ?? ''),
                 $row['domain_authority'] ?? '',
                 $row['page_authority'] ?? '',
-                $row['error_message'] ?? '',
+                $this->plainText($row['error_message'] ?? ''),
             ], $delimiter, '"', '');
         }
 
         fclose($fh);
         return true;
+    }
+
+    /**
+     * Spreadsheets run a CSV cell that starts like a formula. The apostrophe makes it text; the scanned site chose the
+     * content. XLSX needs no such mark, because its cells have a type.
+     */
+    private function plainText(mixed $value): string
+    {
+        $text = (string) $value;
+
+        return preg_match('/^(?:[\t\r\n]|[\s\x{00A0}\x{200B}\x{FEFF}]*[=+\-@\x{FF1D}\x{FF0B}\x{FF0D}\x{FF20}])/u', $text) !== 0 ? "'" . $text : $text;
     }
 
     /**

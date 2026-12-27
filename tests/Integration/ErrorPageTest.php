@@ -53,9 +53,17 @@ return static function (TestRunner $t): void {
         $t->assertTrue(str_contains($response['log'], 'csrf_rejected'), 'reference can be found in the log');
     });
 
+    $t->test('a reference with invalid UTF-8 still produces a log entry', static function () use ($t): void {
+        $file = sys_get_temp_dir() . '/backlink_checker_log_' . uniqid('', true);
+        (new BacklinkChecker\Logging\JsonLogger($file))->warning('csrf_rejected', ['correlation_id' => "ref\xff"]);
+        $entry = json_decode((string) file_get_contents($file), true);
+        unlink($file);
+        $t->assertSame(['csrf_rejected', "ref\u{FFFD}"], [$entry['message'], $entry['context']['correlation_id']]);
+    });
+
     $t->test('form without a token is rejected when the session has none', static function () use ($t, $request, $contains, $user): void {
         $forms = [
-            ['/login', ['email' => 'admin@example.com', 'password' => 'ChangeThisNow!'], []],
+            ['/login', ['email' => 'admin@example.com', 'password' => (string) getenv('BOOTSTRAP_ADMIN_PASSWORD')], []],
             ['/projects', ['name' => 'P', 'root_domain' => 'example.com'], $user(['admin'])],
         ];
         foreach ($forms as [$path, $post, $session]) {
@@ -95,21 +103,13 @@ return static function (TestRunner $t): void {
     });
 
     $t->test('unexpected error shows details only with APP_DEBUG', static function () use ($t, $request, $contains, $user): void {
-        $options = [
-            'method' => 'POST',
-            'session' => $user(['admin']),
-            'post' => ['name' => 'S', 'timezone' => '<b>Mars</b>', 'targets' => 'https://example.org/a'],
-            'sql' => [
-                "INSERT INTO projects(id, name, root_domain, created_by, created_at, updated_at) VALUES (7, 'P', 'example.com', 1, '2026-01-01', '2026-01-01')",
-                "INSERT INTO project_members(project_id, user_id, role, created_at) VALUES (7, 1, 'admin', '2026-01-01')",
-            ],
-        ];
+        $options = ['templates' => ['login.php' => '<?php throw new LogicException("<b>Mars</b>");']];
 
-        $response = $request('/projects/7/schedules', $options);
+        $response = $request('/login', $options);
         $t->assertSame(500, $response['status']);
         $contains($response, ['Error 500: </span>Something went wrong</h1>', 'Unexpected server error.', 'Reference for support'], ['Mars']);
 
-        $response = $request('/projects/7/schedules', $options + ['env' => ['APP_DEBUG' => 'true']]);
+        $response = $request('/login', $options + ['env' => ['APP_DEBUG' => 'true']]);
         $t->assertSame(500, $response['status']);
         $contains($response, ['&lt;b&gt;Mars&lt;/b&gt;'], ['<b>Mars']);
     });

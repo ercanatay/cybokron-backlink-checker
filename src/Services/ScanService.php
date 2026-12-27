@@ -14,6 +14,9 @@ use Throwable;
 
 final class ScanService
 {
+    /** Message key of the error for a project with too many unfinished scans; unlike invalid input, it goes away by itself. */
+    public const ACTIVE_LIMIT = 'validation.active_scans';
+
     public function __construct(
         private readonly Database $db,
         private readonly Config $config,
@@ -31,26 +34,13 @@ final class ScanService
      */
     public function createScan(int $projectId, int $userId, string $rootDomain, array $rawUrls, string $provider = 'moz'): int
     {
-        $normalizedRootDomain = $this->normalizer->rootDomain($rootDomain);
-        if ($normalizedRootDomain === '') {
-            throw new ValidationException('Invalid root domain', ['message_key' => 'validation.root_domain']);
-        }
-
-        $urls = [];
-        foreach ($rawUrls as $rawUrl) {
-            $normalized = $this->normalizer->normalizeUrl($rawUrl);
-            if ($normalized !== '') {
-                $urls[$normalized] = $normalized;
-            }
-        }
-
-        if ($urls === []) {
-            throw new ValidationException('At least one valid URL is required', ['message_key' => 'validation.urls_required']);
-        }
-
+        $normalizedRootDomain = ScanInput::rootDomain($this->normalizer, $rootDomain);
+        $urls = ScanInput::urls($this->normalizer, $rawUrls);
         $total = count($urls);
-        if ($total > 500) {
-            throw new ValidationException('Maximum 500 URLs per scan', ['message_key' => 'validation.urls_limit']);
+
+        $active = $this->db->fetchOne('SELECT COUNT(*) AS c FROM scans WHERE project_id = ? AND status IN (?, ?)', [$projectId, ScanStatus::QUEUED, ScanStatus::RUNNING]);
+        if ((int) ($active['c'] ?? 0) >= max(1, $this->config->int('SCAN_MAX_ACTIVE_PER_PROJECT', 10))) {
+            throw new ValidationException('Too many queued or running scans in this project', ['message_key' => self::ACTIVE_LIMIT]);
         }
 
         $correlationId = \BacklinkChecker\Support\Uuid::v4();
@@ -117,25 +107,43 @@ final class ScanService
         );
     }
 
-    public function processScan(int $scanId): void
+    /**
+     * Fails a scan whose job was given up, so that it does not stay "running" forever.
+     */
+    public function failScan(int $scanId, string $reason): void
+    {
+        $this->db->execute(
+            'UPDATE scans SET status = ?, error_summary = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status IN (?, ?)',
+            [ScanStatus::FAILED, $reason, gmdate('c'), gmdate('c'), $scanId, ScanStatus::QUEUED, ScanStatus::RUNNING]
+        );
+    }
+
+    /**
+     * Checks the targets that have no result yet, so a repeated job continues where the last one stopped.
+     *
+     * @param (callable(): void)|null $heartbeat Called before every target to show that the worker is alive
+     */
+    public function processScan(int $scanId, ?callable $heartbeat = null): void
     {
         $scan = $this->findScan($scanId);
         if ($scan === null) {
             return;
         }
 
-        if ((string) $scan['status'] === ScanStatus::CANCELLED) {
+        if (in_array((string) $scan['status'], [ScanStatus::CANCELLED, ScanStatus::COMPLETED], true)) {
             return;
         }
 
         $this->db->execute(
-            'UPDATE scans SET status = ?, started_at = ?, updated_at = ? WHERE id = ?',
-            [ScanStatus::RUNNING, gmdate('c'), gmdate('c'), $scanId]
+            'UPDATE scans SET status = ?, started_at = COALESCE(started_at, ?), updated_at = ? WHERE id = ? AND status <> ?',
+            [ScanStatus::RUNNING, gmdate('c'), gmdate('c'), $scanId, ScanStatus::CANCELLED]
         );
 
-        $targets = $this->db->fetchAll('SELECT * FROM scan_targets WHERE scan_id = ? ORDER BY id ASC', [$scanId]);
+        $targets = $this->db->fetchAll('SELECT * FROM scan_targets WHERE scan_id = ? AND status = ? ORDER BY id ASC', [$scanId, 'queued']);
         $chunkSize = max(1, $this->config->int('SCAN_MAX_CONCURRENCY', 5));
-        $processed = 0;
+        $processed = (int) ($this->db->fetchOne('SELECT COUNT(*) AS c FROM scan_targets WHERE scan_id = ? AND status = ?', [$scanId, 'completed'])['c'] ?? 0);
+        $maxSeconds = max(1, $this->config->int('SCAN_MAX_DURATION_SECONDS', 3600));
+        $deadline = hrtime(true) + $maxSeconds * 1_000_000_000;
 
         try {
             foreach (array_chunk($targets, $chunkSize) as $chunk) {
@@ -148,7 +156,16 @@ final class ScanService
                 $analysisResults = [];
                 $metricUrls = [];
 
+                $timedOut = false;
                 foreach ($chunk as $target) {
+                    if (hrtime(true) >= $deadline) {
+                        $timedOut = true;
+                        break;
+                    }
+                    if ($heartbeat !== null) {
+                        $heartbeat();
+                    }
+
                     $analysis = $this->analyzer->analyze((string) $target['url'], (string) $scan['root_domain']);
                     $analysisResults[] = ['target' => $target, 'analysis' => $analysis];
 
@@ -230,17 +247,25 @@ final class ScanService
                     $this->db->rollBack();
                     throw $e;
                 }
+
+                if ($timedOut) {
+                    // One slow scan must not block the queue. The results so far stay, and a retry would only be slow again.
+                    $this->failScan($scanId, 'Stopped after the time limit of ' . $maxSeconds . ' seconds');
+                    return;
+                }
             }
 
+            // A scan that was cancelled during its last targets stays cancelled.
             $this->db->execute(
-                'UPDATE scans SET status = ?, finished_at = ?, updated_at = ? WHERE id = ?',
-                [ScanStatus::COMPLETED, gmdate('c'), gmdate('c'), $scanId]
+                'UPDATE scans SET status = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = ?',
+                [ScanStatus::COMPLETED, gmdate('c'), gmdate('c'), $scanId, ScanStatus::RUNNING]
             );
 
             $finalScan = $this->findScan($scanId);
-            if ($finalScan !== null) {
-                $this->notifications->notifyScanCompleted($finalScan);
+            if ($finalScan === null || (string) $finalScan['status'] !== ScanStatus::COMPLETED) {
+                return;
             }
+            $this->notifications->notifyScanCompleted($finalScan);
             $this->telemetry->track('scan.completed', ['scan_id' => $scanId]);
         } catch (Throwable $e) {
             $this->db->execute(

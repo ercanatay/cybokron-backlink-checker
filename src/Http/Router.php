@@ -7,26 +7,30 @@ namespace BacklinkChecker\Http;
 final class Router
 {
     /**
-     * @var array<int, array{method: string, pattern: string, handler: callable}>
+     * @var array<int, array{method: string, pattern: string, handler: callable, rate_limit: string|null}>
      */
     private array $routes = [];
 
-    public function add(string $method, string $pattern, callable $handler): void
+    /**
+     * @param string|null $rateLimit Name of the limit for this route; without one the default of its section applies
+     */
+    public function add(string $method, string $pattern, callable $handler, ?string $rateLimit = null): void
     {
         $this->routes[] = [
             'method' => strtoupper($method),
             'pattern' => $pattern,
             'handler' => $handler,
+            'rate_limit' => $rateLimit,
         ];
     }
 
     /**
-     * @return array{handler: callable, params: array<string, string>}|null
+     * @return array{handler: callable, params: array<string, string>, rate_limit: string|null}|null
      */
     public function match(Request $request): ?array
     {
         $method = $request->method();
-        $path = rtrim($request->path(), '/') ?: '/';
+        $path = $request->path();
 
         foreach ($this->routes as $route) {
             if ($route['method'] !== $method) {
@@ -39,7 +43,7 @@ final class Router
                 continue;
             }
 
-            $regex = '#^' . $regex . '$#';
+            $regex = '#^' . $regex . '$#D';
             if (!preg_match($regex, $path, $matches)) {
                 continue;
             }
@@ -51,7 +55,7 @@ final class Router
                 }
             }
 
-            return ['handler' => $route['handler'], 'params' => $params];
+            return ['handler' => $route['handler'], 'params' => $params, 'rate_limit' => $route['rate_limit']];
         }
 
         return null;

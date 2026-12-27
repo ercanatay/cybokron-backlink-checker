@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace BacklinkChecker\Controllers;
 
 use BacklinkChecker\Database\Database;
+use BacklinkChecker\Http\Authz;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Security\TokenService;
+use BacklinkChecker\Services\AuditService;
 use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\ExportService;
 use BacklinkChecker\Services\ProjectService;
@@ -28,31 +30,35 @@ final class ApiController
         private readonly ScheduleService $schedules,
         private readonly ExportService $exports,
         private readonly WebhookService $webhooks,
-        private readonly Database $db
+        private readonly Database $db,
+        private readonly AuditService $audit
     ) {
     }
 
     public function login(Request $request): Response
     {
-        $payload = $request->isJson() ? $request->json() : $request->post;
-        $email = (string) ($payload['email'] ?? '');
-        $password = (string) ($payload['password'] ?? '');
-        $name = (string) ($payload['token_name'] ?? 'API Token');
-        $scopes = $payload['scopes'] ?? ['*'];
-        if (!is_array($scopes)) {
-            $scopes = ['*'];
-        }
+        $input = $request->input();
+        $email = $input->string('email');
+        $password = $input->string('password');
+        $name = $input->string('token_name', 'API Token');
+        $scopes = $input->lines('scopes');
 
         $user = $this->auth->authenticate($email, $password);
         if ($user === null) {
             return $this->error('auth_failed', 'Invalid credentials', 401);
         }
 
-        $token = $this->tokens->createToken((int) $user['id'], $name, array_values($scopes));
+        try {
+            $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
+        } catch (ValidationException $e) {
+            return $this->error('validation_error', $e->getMessage(), 422);
+        }
+        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], [], $request->ip(), $request->userAgent());
 
         return Response::json([
             'token' => $token['plain'],
             'token_id' => $token['id'],
+            'expires_at' => $token['expires_at'],
             'user' => [
                 'id' => $user['id'],
                 'email' => $user['email'],
@@ -61,18 +67,65 @@ final class ApiController
         ], 201);
     }
 
+    /**
+     * Revokes the token of the request itself, so it needs no scope.
+     */
+    public function logout(Request $request): Response
+    {
+        $user = $this->requireTokenUser($request, []);
+
+        return $this->revoke($request, (int) $user['id'], (int) $user['token']['id']);
+    }
+
+    public function listTokens(Request $request): Response
+    {
+        $user = $this->requireTokenUser($request, ['tokens:manage']);
+
+        return Response::json(['tokens' => $this->tokens->listForUser((int) $user['id'])]);
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function revokeToken(Request $request, array $params): Response
+    {
+        $user = $this->requireTokenUser($request, ['tokens:manage']);
+
+        return $this->revoke($request, (int) $user['id'], (int) ($params['tokenId'] ?? 0));
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function removeProjectMember(Request $request, array $params): Response
+    {
+        $user = $this->requireTokenUser($request, ['projects:write']);
+        $projectId = (int) ($params['projectId'] ?? 0);
+        $project = $this->projects->findForUser($projectId, (int) $user['id']);
+        if ($project === null || !Authz::canManageMembers($project, $user)) {
+            return $this->error('forbidden', 'Project access denied', 403);
+        }
+
+        try {
+            $this->projects->removeMember($projectId, $request->input()->string('email'));
+        } catch (ValidationException $e) {
+            return $this->error('validation_error', $e->getMessage(), 422);
+        }
+        $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, [], $request->ip(), $request->userAgent());
+
+        return Response::json(['status' => 'removed']);
+    }
+
     public function createProject(Request $request): Response
     {
         $user = $this->requireTokenUser($request, ['projects:write']);
-        $payload = $request->isJson() ? $request->json() : $request->post;
+        $input = $request->input();
+        $name = $input->string('name');
+        $rootDomain = $input->string('root_domain');
+        $description = $input->string('description');
 
         try {
-            $projectId = $this->projects->create(
-                (int) $user['id'],
-                (string) ($payload['name'] ?? ''),
-                (string) ($payload['root_domain'] ?? ''),
-                (string) ($payload['description'] ?? '')
-            );
+            $projectId = $this->projects->create((int) $user['id'], $name, $rootDomain, $description);
 
             return Response::json(['project_id' => $projectId], 201);
         } catch (ValidationException $e) {
@@ -85,30 +138,23 @@ final class ApiController
     public function createScan(Request $request): Response
     {
         $user = $this->requireTokenUser($request, ['scans:write']);
-        $payload = $request->isJson() ? $request->json() : $request->post;
+        $input = $request->input();
 
-        $projectId = (int) ($payload['project_id'] ?? 0);
+        $projectId = $input->int('project_id');
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
         if ($project === null) {
             return $this->error('forbidden', 'Project access denied', 403);
         }
+        if (!Authz::canEditProject($project, $user)) {
+            return $this->error('forbidden', 'Your project role is read-only', 403);
+        }
 
-        $urls = $payload['urls'] ?? [];
-        if (is_string($urls)) {
-            $urls = preg_split('/\r\n|\r|\n/', $urls) ?: [];
-        }
-        if (!is_array($urls)) {
-            $urls = [];
-        }
+        $rootDomain = $input->string('root_domain', (string) $project['root_domain']);
+        $urls = $input->lines('urls');
+        $provider = $input->string('provider', 'moz');
 
         try {
-            $scanId = $this->scans->createScan(
-                $projectId,
-                (int) $user['id'],
-                (string) ($payload['root_domain'] ?? $project['root_domain']),
-                array_map(static fn($v): string => (string) $v, $urls),
-                (string) ($payload['provider'] ?? 'moz')
-            );
+            $scanId = $this->scans->createScan($projectId, (int) $user['id'], $rootDomain, $urls, $provider);
 
             return Response::json(['scan_id' => $scanId], 202);
         } catch (ValidationException $e) {
@@ -157,11 +203,12 @@ final class ApiController
             return $this->error('forbidden', 'Project access denied', 403);
         }
 
+        $query = $request->queryInput();
         $filters = [
-            'status' => (string) ($request->query['status'] ?? ''),
-            'link_type' => (string) ($request->query['link_type'] ?? ''),
-            'search' => (string) ($request->query['search'] ?? ''),
-            'sort' => (string) ($request->query['sort'] ?? 'id_desc'),
+            'status' => $query->string('status'),
+            'link_type' => $query->string('link_type'),
+            'search' => $query->string('search'),
+            'sort' => $query->string('sort', 'id_desc'),
         ];
 
         $results = $this->scans->results($scanId, $filters);
@@ -186,6 +233,9 @@ final class ApiController
         if ($project === null) {
             return $this->error('forbidden', 'Project access denied', 403);
         }
+        if (!Authz::canEditProject($project, $user)) {
+            return $this->error('forbidden', 'Your project role is read-only', 403);
+        }
 
         $this->scans->cancelScan($scanId);
 
@@ -195,29 +245,25 @@ final class ApiController
     public function createSchedule(Request $request): Response
     {
         $user = $this->requireTokenUser($request, ['schedules:write']);
-        $payload = $request->isJson() ? $request->json() : $request->post;
+        $input = $request->input();
 
-        $projectId = (int) ($payload['project_id'] ?? 0);
+        $projectId = $input->int('project_id');
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
         if ($project === null) {
             return $this->error('forbidden', 'Project access denied', 403);
         }
-
-        $targets = $payload['targets'] ?? [];
-        if (!is_array($targets)) {
-            $targets = preg_split('/\r\n|\r|\n/', (string) $targets) ?: [];
+        if (!Authz::canEditProject($project, $user)) {
+            return $this->error('forbidden', 'Your project role is read-only', 403);
         }
 
+        $name = $input->string('name', 'Scheduled Scan');
+        $rootDomain = $input->string('root_domain', (string) $project['root_domain']);
+        $targets = $input->lines('targets');
+        $rrule = $input->string('rrule', 'FREQ=HOURLY;INTERVAL=24');
+        $timezone = $input->string('timezone', 'UTC');
+
         try {
-            $scheduleId = $this->schedules->create(
-                $projectId,
-                (int) $user['id'],
-                (string) ($payload['name'] ?? 'Scheduled Scan'),
-                (string) ($payload['root_domain'] ?? $project['root_domain']),
-                array_map(static fn($v): string => (string) $v, $targets),
-                (string) ($payload['rrule'] ?? 'FREQ=HOURLY;INTERVAL=24'),
-                (string) ($payload['timezone'] ?? 'UTC')
-            );
+            $scheduleId = $this->schedules->create($projectId, (int) $user['id'], $name, $rootDomain, $targets, $rrule, $timezone);
 
             return Response::json(['schedule_id' => $scheduleId], 201);
         } catch (ValidationException $e) {
@@ -260,12 +306,12 @@ final class ApiController
     public function testWebhook(Request $request): Response
     {
         $this->requireTokenUser($request, ['webhooks:test']);
-        $payload = $request->isJson() ? $request->json() : $request->post;
+        $input = $request->input();
 
         $notification = [
             'id' => 0,
-            'destination' => (string) ($payload['url'] ?? ''),
-            'secret' => (string) ($payload['secret'] ?? ''),
+            'destination' => $input->string('url'),
+            'secret' => $input->string('secret'),
         ];
 
         if ($notification['destination'] === '') {
@@ -278,7 +324,11 @@ final class ApiController
             'scan' => ['id' => 0, 'project_id' => 0, 'status' => 'test'],
         ]);
 
-        return Response::json($result, $result['success'] ? 200 : 502);
+        // The answer of the target stays on the server; it could come from a service the caller cannot reach.
+        return Response::json(
+            ['success' => $result['success'], 'status_code' => $result['status_code']],
+            $result['success'] ? 200 : 502
+        );
     }
 
     /**
@@ -293,6 +343,16 @@ final class ApiController
         }
 
         return $user;
+    }
+
+    private function revoke(Request $request, int $userId, int $tokenId): Response
+    {
+        if (!$this->tokens->revoke($tokenId, $userId)) {
+            return $this->error('not_found', 'Token not found', 404);
+        }
+        $this->audit->log($userId, 'token.revoke', 'token', (string) $tokenId, [], $request->ip(), $request->userAgent());
+
+        return Response::json(['status' => 'revoked']);
     }
 
     private function error(string $code, string $message, int $status): Response

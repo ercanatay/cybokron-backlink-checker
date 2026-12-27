@@ -2,31 +2,44 @@
 
 Cybokron Backlink Checker is a modular PHP platform for backlink auditing at team scale. It includes asynchronous scans, RBAC, API access, scheduling, alerts, export pipelines, and 10-language localization (including Turkish).
 
-Version 2.2.0 brings a redesigned web interface: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
+Version 2.2.1 is a security release. The web interface from 2.2.0 stays the same: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
 
-## Latest Release (v2.2.0 - 2026-12-27)
+## Latest Release (v2.2.1 - 2026-12-27)
 
-### Highlights
+This release closes weaknesses in sign-in, outbound requests, permissions, exports and the updater. All installations should update. Some behavior changes, so read the upgrade notes first.
 
-- Redesigned web interface for every page: light and dark theme from the system setting, phone and tablet layouts, right-to-left Arabic, and self-hosted fonts. All pages work without JavaScript.
-- Cancelling a scan and applying an update ask for confirmation first. Active result filters appear as removable links.
-- Web errors are shown as an error page in the user's language, and web messages are translated into all 10 locales. API responses are unchanged.
-- Login and guest error pages follow `Accept-Language`, then `APP_DEFAULT_LOCALE`.
+### Security
+
+- **Login limit**: a trailing slash (`/login/`) no longer avoids the limit for login attempts.
+- **Outbound requests (SSRF)**: scans, redirects, Slack and webhooks connect only to addresses that were checked before, for IPv4 and IPv6. Ports are limited to 80 and 443 by default, and large responses are cut off.
+- **Webhook test**: `POST /api/v1/webhooks/test` no longer returns the response body of the target.
+- **Default secrets**: the example administrator password is refused, for the first start and for sign-in. Webhooks are not signed with an empty or published secret.
+- **Viewer role**: viewers only read, on the web and in the API, and see only the host of notification addresses.
+- **Accounts and tokens**: account state and roles are read from the database on every request. API tokens and project members can be revoked, and a new password ends all sessions and tokens of the account.
+- **Updater**: installs exactly the release commit that was confirmed, never the tip of the branch.
+- **Exports**: CSV and TXT cells that look like a formula stay text.
+- **Error output**: PHP messages no longer reach the response, where they could also remove the Content Security Policy and other security headers.
+- **Docker and CI**: images contain no `.env` or data, containers do not run as root, the port is only open on the local computer, and the CI workflow has read access only.
 
 ### Fixes
 
-- Fixed two access checks: a saved view needs access to its project, and an export can only be downloaded by members of its project.
-- Fixed settings from `.env.example` that never reached the app (`MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`).
-- Real environment variables now take precedence over `.env`; the test suite no longer touches the development database.
-- CSV/TXT exports are RFC 4180 compliant and free of PHP 8.4 deprecations.
-- Improved detection of `none` robots directives, repeated `X-Robots-Tag` headers, comma-separated `rel` values, and redirects.
-- Webhook retries report the real attempt number and failure reason.
+- One broken schedule no longer stops the schedules after it. New schedules are checked when they are added, and a schedule is paused after five failures in a row.
+- Scans have a time limit, and each project has a limit for unfinished scans. Jobs of a stopped worker are taken back.
+- A scan that is cancelled during its last target stays cancelled.
+- Processes that start at the same time no longer apply a migration twice.
 
 ### Upgrade Notes
 
-- The document root must be `public/`, because styles and fonts are served from `public/assets/`.
-- Added `public/.htaccess` for Apache deployments.
-- The regression suite (`php tests/run.php`, 123 tests) passes on PHP 8.4.
+- **API clients**: `POST /api/v1/auth/login` now needs `scopes`. New tokens expire after 90 days (`API_TOKEN_TTL_DAYS`); existing tokens keep their old lifetime.
+- **New endpoints**: `POST /auth/logout`, `GET /tokens`, `POST /tokens/{tokenId}/revoke` and `POST /projects/{projectId}/members/remove`, all below `/api/v1`.
+- **Viewers** get `403` when they start or cancel a scan or add a schedule.
+- **Updater**: choose "Check now" before the next "Apply update". Without a check by this version, nothing is installed.
+- **Database and worker**: migration `002_session_version.sql` runs by itself. Restart the worker after the update.
+- **Suggested `.env` settings**: a random `WEBHOOK_SIGNING_SECRET`, `COOKIE_SECURE=true` if the site uses HTTPS, and `OUTBOUND_ALLOWED_PORTS` if scans or webhooks use other ports than 80 and 443.
+- **Docker**: run `docker compose up --build -d` and change the owner of existing volumes once, as described in [Deployment](docs/DEPLOYMENT.md).
+- The regression suite (`php tests/run.php`, 178 tests) passes on PHP 8.4.
+
+All details: [Security](docs/SECURITY.md).
 
 ## Screenshots
 
@@ -53,6 +66,30 @@ The dark theme follows the system setting.
 | Dashboard | Scan results |
 | :---: | :---: |
 | <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> | <img src="docs/screenshots/mobile-scan.png" alt="Scan details on a phone" width="260"> |
+
+## Previous Release (v2.2.0 - 2026-12-27)
+
+### Highlights
+
+- Redesigned web interface for every page: light and dark theme from the system setting, phone and tablet layouts, right-to-left Arabic, and self-hosted fonts. All pages work without JavaScript.
+- Cancelling a scan and applying an update ask for confirmation first. Active result filters appear as removable links.
+- Web errors are shown as an error page in the user's language, and web messages are translated into all 10 locales. API responses are unchanged.
+- Login and guest error pages follow `Accept-Language`, then `APP_DEFAULT_LOCALE`.
+
+### Fixes
+
+- Fixed two access checks: a saved view needs access to its project, and an export can only be downloaded by members of its project.
+- Fixed settings from `.env.example` that never reached the app (`MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`).
+- Real environment variables now take precedence over `.env`; the test suite no longer touches the development database.
+- CSV/TXT exports are RFC 4180 compliant and free of PHP 8.4 deprecations.
+- Improved detection of `none` robots directives, repeated `X-Robots-Tag` headers, comma-separated `rel` values, and redirects.
+- Webhook retries report the real attempt number and failure reason.
+
+### Upgrade Notes
+
+- The document root must be `public/`, because styles and fonts are served from `public/assets/`.
+- Added `public/.htaccess` for Apache deployments.
+- The regression suite (`php tests/run.php`, 123 tests) passes on PHP 8.4.
 
 ## Previous Release (v2.1.7 - 2026-02-12)
 
@@ -183,12 +220,12 @@ cp .env.example .env
 ```
 
 2. Edit `.env`:
-- `APP_KEY`
 - `BOOTSTRAP_ADMIN_EMAIL`
-- `BOOTSTRAP_ADMIN_PASSWORD`
+- `BOOTSTRAP_ADMIN_PASSWORD` (required, at least 12 characters)
+- `WEBHOOK_SIGNING_SECRET` (random value) if webhooks are used
 - `MOZ_ACCESS_ID`
 - `MOZ_SECRET_KEY`
-- webhook/slack settings if used
+- Slack settings if used
 
 3. Run migrations:
 
@@ -222,7 +259,7 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
-Application URL: `http://localhost:8080`
+Application URL: `http://localhost:8080`, only on this computer. The code comes from the image, so run the command again after an update. Details: `/docs/DEPLOYMENT.md`.
 
 Services:
 - `web` (Nginx)
@@ -247,7 +284,8 @@ Services:
 
 ## Authentication and RBAC
 
-- Bootstraps first admin from `.env` if no users exist.
+- Bootstraps first admin from `.env` if no users exist. Without a password of your own, the application does not start.
+- Accounts, passwords and tokens are managed with `php bin/user.php`.
 - Roles:
   - `admin`: full control
   - `editor`: scan + schedule + notification management
@@ -257,8 +295,10 @@ Services:
 
 Base: `/api/v1`
 
-- `POST /auth/login`
+- `POST /auth/login`, `POST /auth/logout`
+- `GET /tokens`, `POST /tokens/{tokenId}/revoke`
 - `POST /projects`
+- `POST /projects/{projectId}/members/remove`
 - `POST /scans`
 - `GET /scans/{scanId}`
 - `GET /scans/{scanId}/results`
@@ -282,6 +322,8 @@ Commands:
 php bin/worker.php
 php bin/scheduler.php
 php bin/cleanup.php
+php bin/schedule.php list
+php bin/user.php list
 php bin/updater.php status
 php bin/updater.php check
 php bin/updater.php apply
@@ -291,10 +333,12 @@ php bin/updater.php apply
 
 - Release source: GitHub stable releases/tags (pre-release and draft are ignored).
 - Apply mode: admin-triggered update apply; periodic checks are automatic.
-- Apply pipeline: `git pull --ff-only` -> `php bin/migrate.php` -> `composer install` only when `composer.lock` changes.
+- Apply pipeline: verify the release commit -> `git merge --ff-only <commit>` -> `php bin/migrate.php` -> `composer install` only when `composer.lock` changes.
 - Safety controls:
   - updater lock file (`storage/updater/update.lock`)
   - dirty repository guard (apply is blocked)
+  - only the confirmed release commit is installed, never the tip of the branch
+  - optional check of signed tags (`UPDATER_REQUIRE_SIGNED_TAGS`)
   - SQLite backup before apply (`storage/updater/backups`)
   - rollback to previous commit + DB backup restore on failure
 - Dashboard controls:
@@ -312,12 +356,15 @@ Per-scan exports are generated on demand and persisted in `storage/exports`:
 
 ## Security Defaults
 
-- Session hardening (`HttpOnly`, `SameSite`, configurable secure cookie)
+- Session hardening (`HttpOnly`, `SameSite`, secure cookie on HTTPS); accounts and roles are checked on every request
 - CSRF tokens for state-changing forms
-- API scopes + token hashing (`sha256`)
+- API scopes, expiry and revocation + token hashing (`sha256`)
+- Outbound requests only to checked public addresses (SSRF protection)
 - Rate limiting in SQLite for login/API paths
 - Strict security headers and CSP
 - Audit logging for sensitive actions
+
+See `/docs/SECURITY.md`.
 
 ## Observability
 
@@ -342,12 +389,13 @@ CI pipeline:
 
 Variables already defined in the process environment take precedence over `.env`.
 
-- `APP_ENV`, `APP_DEBUG`, `APP_URL`, `APP_KEY`
+- `APP_ENV`, `APP_DEBUG`, `APP_URL`
 - `DB_PATH`
 - `SESSION_*`, `COOKIE_*`, `SECURITY_FORCE_HTTPS`
 - `RATE_LIMIT_LOGIN_PER_15_MIN`, `RATE_LIMIT_API_PER_MIN`
 - `MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `MOZ_API_ENDPOINT`
-- `SCAN_*`, `QUEUE_*`
+- `SCAN_*`, `QUEUE_*`, `OUTBOUND_ALLOWED_PORTS`
+- `API_TOKEN_TTL_DAYS`, `UPDATER_REQUIRE_SIGNED_TAGS`
 - `RETENTION_DAYS`
 - `WEBHOOK_SIGNING_SECRET`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`
 - `TELEMETRY_ENABLED`
@@ -365,7 +413,8 @@ See `/docs/MIGRATION.md`.
 ## Troubleshooting
 
 ### Login fails for bootstrap admin
-- Verify `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env`.
+- "Setup is not complete": run `php bin/migrate.php`; it says what is missing in `.env`.
+- `BOOTSTRAP_ADMIN_*` only counts for the first start. Later, use `php bin/user.php passwd <email>`.
 - Ensure database is writable (`data/`).
 
 ### Scans stay queued
@@ -373,6 +422,7 @@ See `/docs/MIGRATION.md`.
 
 ### Scheduled scans do not trigger
 - Scheduler is not running. Start `php bin/scheduler.php` or cron equivalent.
+- The schedule is paused after repeated failures: `php bin/schedule.php list`, then `resume <id>`.
 
 ### Moz DA/PA missing
 - Check `MOZ_ACCESS_ID` and `MOZ_SECRET_KEY`.

@@ -7,6 +7,7 @@ namespace BacklinkChecker\Controllers;
 use BacklinkChecker\Database\Database;
 use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Exceptions\ValidationException;
+use BacklinkChecker\Http\Authz;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Http\SessionManager;
@@ -63,9 +64,10 @@ final class WebController
         }
 
         $this->requireCsrf($request);
+        $input = $request->input();
 
-        $email = trim((string) ($request->post['email'] ?? ''));
-        $password = (string) ($request->post['password'] ?? '');
+        $email = trim($input->string('email'));
+        $password = $input->string('password');
 
         $user = $this->auth->authenticate($email, $password);
         if ($user === null) {
@@ -101,13 +103,14 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         try {
             $projectId = $this->projects->create(
                 (int) $user['id'],
-                (string) ($request->post['name'] ?? ''),
-                (string) ($request->post['root_domain'] ?? ''),
-                (string) ($request->post['description'] ?? '')
+                $input->string('name'),
+                $input->string('root_domain'),
+                $input->string('description')
             );
             $this->audit->log((int) $user['id'], 'project.create', 'project', (string) $projectId);
             $this->flash('success', $this->t('flash.project_created'));
@@ -135,10 +138,8 @@ final class WebController
         $savedViews = $this->savedViews->listForUser((int) $user['id'], $projectId);
         $schedules = $this->schedules->listByProject($projectId);
         $flash = $this->pullFlash();
-        // The forms only explain these rules; every POST action checks them again.
-        $isAdmin = $this->isAdmin($user);
-        $role = (string) $project['membership_role'];
 
+        // The forms only explain these rules; every POST action checks them again.
         return Response::html($this->render('project', [
             'project' => $project,
             'scans' => $scans,
@@ -146,13 +147,16 @@ final class WebController
             'notifications' => $notifications,
             'savedViews' => $savedViews,
             'schedules' => $schedules,
-            'canEdit' => $isAdmin || in_array($role, ['admin', 'editor'], true),
-            'canManageMembers' => $isAdmin || $role === 'admin',
+            'canEdit' => Authz::canEditProject($project, $user),
+            'canManageMembers' => Authz::canManageMembers($project, $user),
             'flash' => $flash,
             'errorField' => match ($flash['key'] ?? null) {
                 'validation.root_domain' => 'scan-root-domain',
                 'validation.urls_required', 'validation.urls_limit' => 'scan-urls',
-                'validation.rrule' => 'schedule-rrule',
+                'schedule:validation.root_domain' => 'schedule-root-domain',
+                'schedule:validation.urls_required', 'schedule:validation.urls_limit' => 'schedule-targets',
+                'schedule:validation.rrule' => 'schedule-rrule',
+                'schedule:validation.timezone' => 'schedule-timezone',
                 'validation.channel' => 'notification-channel',
                 'validation.user_not_found' => 'member-email',
                 default => null,
@@ -167,6 +171,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
@@ -174,15 +179,15 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
-        if (!in_array((string) ($project['membership_role'] ?? ''), ['admin'], true) && !in_array('admin', $user['roles'] ?? [], true)) {
+        if (!Authz::canManageMembers($project, $user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
         try {
             $this->projects->addOrUpdateMember(
                 $projectId,
-                (string) ($request->post['email'] ?? ''),
-                (string) ($request->post['role'] ?? 'viewer')
+                $input->string('email'),
+                $input->string('role', 'viewer')
             );
             $this->audit->log((int) $user['id'], 'project.member.upsert', 'project', (string) $projectId);
             $this->flash('success', $this->t('flash.member_updated'));
@@ -196,7 +201,7 @@ final class WebController
     /**
      * @param array<string, string> $params
      */
-    public function addProjectNotification(Request $request, array $params): Response
+    public function removeProjectMember(Request $request, array $params): Response
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
@@ -207,7 +212,38 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
-        if (!in_array((string) ($project['membership_role'] ?? ''), ['admin', 'editor'], true) && !in_array('admin', $user['roles'] ?? [], true)) {
+        if (!Authz::canManageMembers($project, $user)) {
+            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
+        }
+
+        try {
+            $this->projects->removeMember($projectId, $request->input()->string('email'));
+            $this->audit->log((int) $user['id'], 'project.member.remove', 'project', (string) $projectId, [], $request->ip(), $request->userAgent());
+            $this->flash('success', $this->t('flash.member_updated'));
+        } catch (ValidationException $e) {
+            $this->flash('error', $this->validationMessage($e));
+        }
+
+        // An admin who left the project cannot open its page any more.
+        return Response::redirect($this->projects->findForUser($projectId, (int) $user['id']) === null ? '/dashboard' : '/projects/' . $projectId);
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    public function addProjectNotification(Request $request, array $params): Response
+    {
+        $user = $this->requireUser();
+        $this->requireCsrf($request);
+        $input = $request->input();
+
+        $projectId = (int) ($params['id'] ?? 0);
+        $project = $this->projects->findForUser($projectId, (int) $user['id']);
+        if ($project === null) {
+            return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
+        }
+
+        if (!Authz::canEditProject($project, $user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
@@ -215,9 +251,9 @@ final class WebController
             $this->projects->addNotification(
                 $projectId,
                 (int) $user['id'],
-                (string) ($request->post['channel'] ?? ''),
-                (string) ($request->post['destination'] ?? ''),
-                (string) ($request->post['secret'] ?? '')
+                $input->string('channel'),
+                $input->string('destination'),
+                $input->string('secret')
             );
             $this->flash('success', $this->t('flash.notification_added'));
         } catch (ValidationException $e) {
@@ -234,6 +270,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
@@ -241,19 +278,19 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
-        if (!in_array((string) ($project['membership_role'] ?? ''), ['admin', 'editor'], true) && !in_array('admin', $user['roles'] ?? [], true)) {
+        if (!Authz::canEditProject($project, $user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
-        $urls = preg_split('/\r\n|\r|\n/', (string) ($request->post['urls'] ?? '')) ?: [];
+        $urls = $input->lines('urls');
 
         try {
             $scanId = $this->scans->createScan(
                 $projectId,
                 (int) $user['id'],
-                (string) ($request->post['root_domain'] ?? $project['root_domain']),
+                $input->string('root_domain', (string) $project['root_domain']),
                 $urls,
-                (string) ($request->post['provider'] ?? 'moz')
+                $input->string('provider', 'moz')
             );
             $this->audit->log((int) $user['id'], 'scan.create', 'scan', (string) $scanId, ['project_id' => $projectId]);
             $this->flash('success', $this->t('flash.scan_queued'));
@@ -296,6 +333,7 @@ final class WebController
         return Response::html($this->render('scan', [
             'project' => $project,
             'scan' => $scan,
+            'canEdit' => Authz::canEditProject($project, $user),
             'results' => $results,
             'trend' => $trend,
             'filters' => $filters,
@@ -322,6 +360,10 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
+        if (!Authz::canEditProject($project, $user)) {
+            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
+        }
+
         $this->scans->cancelScan($scanId);
         $this->audit->log((int) $user['id'], 'scan.cancel', 'scan', (string) $scanId);
         $this->flash('success', $this->t('scan.cancelled'));
@@ -337,7 +379,7 @@ final class WebController
         $user = $this->requireUser();
 
         $scanId = (int) ($params['scanId'] ?? 0);
-        $format = strtolower((string) ($request->query['format'] ?? 'csv'));
+        $format = strtolower($request->queryInput()->string('format', 'csv'));
 
         $scan = $this->scans->findScan($scanId);
         if ($scan === null) {
@@ -349,7 +391,11 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
-        $exportId = $this->exports->requestExport((int) $scan['id'], (int) $project['id'], (int) $user['id'], $format);
+        try {
+            $exportId = $this->exports->requestExport((int) $scan['id'], (int) $project['id'], (int) $user['id'], $format);
+        } catch (ValidationException) {
+            return Response::html($this->renderError(422, $this->t('errors.invalid_input'), $this->t('errors.title_500')), 422);
+        }
 
         return Response::redirect('/exports/' . $exportId);
     }
@@ -395,6 +441,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         if ($this->projects->findForUser($projectId, (int) $user['id']) === null) {
@@ -404,12 +451,12 @@ final class WebController
         $this->savedViews->save(
             (int) $user['id'],
             $projectId,
-            (string) ($request->post['name'] ?? 'Default View'),
+            $input->string('name', 'Default View'),
             [
-                'status' => (string) ($request->post['status'] ?? ''),
-                'link_type' => (string) ($request->post['link_type'] ?? ''),
-                'search' => (string) ($request->post['search'] ?? ''),
-                'sort' => (string) ($request->post['sort'] ?? 'id_desc'),
+                'status' => $input->string('status'),
+                'link_type' => $input->string('link_type'),
+                'search' => $input->string('search'),
+                'sort' => $input->string('sort', 'id_desc'),
             ]
         );
 
@@ -424,6 +471,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
@@ -431,21 +479,25 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
-        $targets = preg_split('/\r\n|\r|\n/', (string) ($request->post['targets'] ?? '')) ?: [];
+        if (!Authz::canEditProject($project, $user)) {
+            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
+        }
+
+        $targets = $input->lines('targets');
 
         try {
             $this->schedules->create(
                 $projectId,
                 (int) $user['id'],
-                (string) ($request->post['name'] ?? 'Scheduled Scan'),
-                (string) ($request->post['root_domain'] ?? $project['root_domain']),
+                $input->string('name', 'Scheduled Scan'),
+                $input->string('root_domain', (string) $project['root_domain']),
                 $targets,
-                (string) ($request->post['rrule'] ?? 'FREQ=HOURLY;INTERVAL=24'),
-                (string) ($request->post['timezone'] ?? 'UTC')
+                $input->string('rrule', 'FREQ=HOURLY;INTERVAL=24'),
+                $input->string('timezone', 'UTC')
             );
             $this->flash('success', $this->t('flash.schedule_created'));
         } catch (ValidationException $e) {
-            $this->flashValidation($e);
+            $this->flashValidation($e, 'schedule');
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -455,12 +507,19 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
-        $name = trim((string) ($request->post['name'] ?? 'Default Token'));
-        $scopesRaw = trim((string) ($request->post['scopes'] ?? 'scans:read'));
+        $name = trim($input->string('name', 'Default Token'));
+        $scopesRaw = trim($input->string('scopes', 'scans:read'));
         $scopes = array_values(array_filter(array_map('trim', explode(',', $scopesRaw))));
 
-        $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
+        try {
+            $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
+        } catch (ValidationException $e) {
+            $this->flash('error', $this->validationMessage($e));
+            return Response::redirect('/dashboard');
+        }
+        $this->audit->log((int) $user['id'], 'token.create', 'token', (string) $token['id'], [], $request->ip(), $request->userAgent());
 
         // The dashboard shows it once, together with the success message.
         $_SESSION['new_token'] = $token['plain'];
@@ -472,18 +531,19 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         // Locale is per-user; telemetry and retention are global (admin-only)
-        $locale = (string) ($request->post['locale'] ?? 'en-US');
+        $locale = $input->string('locale', 'en-US');
         $telemetryEnabled = isset($request->post['telemetry']) && $request->post['telemetry'] === '1';
-        $retentionDays = max(1, (int) ($request->post['retention_days'] ?? 90));
+        $retentionDays = max(1, $input->int('retention_days', 90));
 
         if (in_array($locale, $this->translator->supported(), true)) {
             $this->auth->updateLocale((int) $user['id'], $locale);
             $_SESSION['user']['locale'] = $locale;
         }
 
-        if ($this->isAdmin($user)) {
+        if (Authz::isAdmin($user)) {
             $this->settings->set('telemetry.enabled', ['enabled' => $telemetryEnabled]);
             $this->settings->set('retention.days', ['days' => $retentionDays]);
         }
@@ -497,7 +557,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
-        if (!$this->isAdmin($user)) {
+        if (!Authz::isAdmin($user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
@@ -517,11 +577,11 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
-        if (!$this->isAdmin($user)) {
+        if (!Authz::isAdmin($user)) {
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
-        $jobId = $this->updater->enqueueApply('web');
+        $jobId = $this->updater->enqueueApply('web', $request->input()->string('commit'));
         if ($jobId === null) {
             $this->flash('error', $this->t('updater.job_pending'));
             return Response::redirect('/dashboard');
@@ -552,7 +612,7 @@ final class WebController
      */
     private function renderDashboard(array $user, array $projectForm = [], ?ValidationException $error = null): string
     {
-        $isAdmin = $this->isAdmin($user);
+        $isAdmin = Authz::isAdmin($user);
         $projects = $this->projects->listForUser((int) $user['id']);
         $telemetry = $this->settings->get('telemetry.enabled', ['enabled' => false]);
         $retention = $this->settings->get('retention.days', ['days' => 90]);
@@ -622,8 +682,8 @@ final class WebController
 
     private function requireCsrf(Request $request): void
     {
-        $token = (string) ($request->post['_csrf'] ?? '');
-        if (!$this->csrf->validate($token)) {
+        $token = $request->post['_csrf'] ?? null;
+        if (!is_string($token) || !$this->csrf->validate($token)) {
             throw new CsrfException();
         }
     }
@@ -636,11 +696,14 @@ final class WebController
 
     /**
      * Error message for the next page, with the key that tells it which field to mark.
+     *
+     * @param string|null $form Needed when another form on the page has a field with the same rule
      */
-    private function flashValidation(ValidationException $e): void
+    private function flashValidation(ValidationException $e, ?string $form = null): void
     {
         $this->flash('error', $this->validationMessage($e));
-        $_SESSION['_flash_key'] = $e->details()['message_key'] ?? null;
+        $key = $e->details()['message_key'] ?? null;
+        $_SESSION['_flash_key'] = $form === null || $key === null ? $key : $form . ':' . $key;
     }
 
     /**
@@ -673,19 +736,6 @@ final class WebController
         $key = $e->details()['message_key'] ?? null;
 
         return is_string($key) ? $this->t($key) : $e->getMessage();
-    }
-
-    /**
-     * @param array<string, mixed> $user
-     */
-    private function isAdmin(array $user): bool
-    {
-        $roles = $user['roles'] ?? [];
-        if (!is_array($roles)) {
-            return false;
-        }
-
-        return in_array('admin', $roles, true);
     }
 
     /**

@@ -48,6 +48,7 @@ return static function (TestRunner $t): void {
         }
 
         [$app, $tmpDir] = $makeApp();
+        $app->db()->execute('DELETE FROM user_roles');
 
         $_SESSION['user'] = [
             'id' => 1,

@@ -6,7 +6,6 @@ namespace BacklinkChecker\Services;
 
 use BacklinkChecker\Config\Config;
 use BacklinkChecker\Database\Database;
-use BacklinkChecker\Security\SsrfGuard;
 
 final class NotificationService
 {
@@ -104,12 +103,6 @@ final class NotificationService
     {
         $url = trim($destination) !== '' ? $destination : $this->config->string('SLACK_WEBHOOK_URL');
         if ($url === '') {
-            return;
-        }
-
-        try {
-            SsrfGuard::assertExternalUrl($url);
-        } catch (\InvalidArgumentException) {
             return;
         }
 

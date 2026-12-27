@@ -50,6 +50,6 @@ final class JsonLogger
             'context' => $context,
         ];
 
-        file_put_contents($this->logFile, json_encode($line, JSON_UNESCAPED_SLASHES) . PHP_EOL, FILE_APPEND);
+        file_put_contents($this->logFile, json_encode($line, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . PHP_EOL, FILE_APPEND);
     }
 }

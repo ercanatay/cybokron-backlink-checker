@@ -13,11 +13,13 @@ use BacklinkChecker\Database\Migrator;
 use BacklinkChecker\Domain\Url\LinkClassifier;
 use BacklinkChecker\Domain\Url\UrlNormalizer;
 use BacklinkChecker\Exceptions\CsrfException;
+use BacklinkChecker\Exceptions\InvalidInputException;
 use BacklinkChecker\Http\RateLimiter;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Responder;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Http\Router;
+use BacklinkChecker\Http\SecurityHeaders;
 use BacklinkChecker\Http\SessionManager;
 use BacklinkChecker\I18n\LocaleDetector;
 use BacklinkChecker\I18n\Translator;
@@ -56,6 +58,7 @@ final class App
     private Router $router;
     private Responder $responder;
     private RateLimiter $rateLimiter;
+    private AuthService $auth;
     private WebController $web;
     private ApiController $api;
     private ScanService $scanService;
@@ -64,6 +67,7 @@ final class App
     private WebhookService $webhookService;
     private RetentionService $retentionService;
     private UpdaterService $updaterService;
+    private TokenService $tokenService;
     private Translator $translator;
 
     public function __construct(private readonly string $rootPath)
@@ -84,8 +88,9 @@ final class App
 
         $passwordHasher = new PasswordHasher();
         $csrf = new Csrf();
-        $auth = new AuthService($this->db, $passwordHasher, $this->config);
+        $auth = new AuthService($this->db, $passwordHasher, $this->config, $this->logger);
         $auth->bootstrapDefaults();
+        $this->auth = $auth;
 
         $normalizer = new UrlNormalizer();
         $http = new HttpClient($this->config);
@@ -117,7 +122,8 @@ final class App
         );
 
         $exports = new ExportService($this->db, $this->config);
-        $tokenService = new TokenService($this->db);
+        $tokenService = new TokenService($this->db, $this->config->int('API_TOKEN_TTL_DAYS', 90));
+        $this->tokenService = $tokenService;
         $tokenAuth = new TokenAuthService($tokenService, $auth);
 
         $webhookService = new WebhookService($http, $this->db, $this->config);
@@ -133,7 +139,7 @@ final class App
             $this->config->string('APP_DEFAULT_LOCALE', 'en-US')
         );
 
-        if ($this->session->user() === null && empty($_SESSION['guest_locale'])) {
+        if (empty($_SESSION['guest_locale'])) {
             $_SESSION['guest_locale'] = $detectedLocale;
         }
 
@@ -172,7 +178,8 @@ final class App
             $scheduleService,
             $exports,
             $webhookService,
-            $this->db
+            $this->db,
+            $audit
         );
 
         $this->router = new Router();
@@ -194,6 +201,18 @@ final class App
         $request = $request ?? Request::fromGlobals();
         $correlationId = $request->header('X-Correlation-Id') ?: \BacklinkChecker\Support\Uuid::v4();
 
+        // Buffered output cannot send the headers early, and headers set first survive a fatal error in a handler.
+        ob_start();
+        try {
+            SecurityHeaders::send(['X-Correlation-Id' => $correlationId]);
+            $this->handle($request, $correlationId);
+        } finally {
+            ob_end_flush();
+        }
+    }
+
+    private function handle(Request $request, string $correlationId): void
+    {
         if ($this->config->bool('SECURITY_FORCE_HTTPS', false)
             && ($request->server['HTTPS'] ?? 'off') !== 'on'
             && php_sapi_name() !== 'cli-server') {
@@ -202,32 +221,27 @@ final class App
         }
 
         try {
-            $isApiLogin = $request->path() === '/api/v1/auth/login' && $request->method() === 'POST';
+            $this->session->refresh($this->auth->userWithRoles(...));
+            $isApi = str_starts_with($request->path(), '/api/');
+            $matched = $this->router->match($request);
 
-            if (str_starts_with($request->path(), '/api/')) {
-                if ($isApiLogin) {
-                    if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900)) {
-                        $this->emitJsonError('rate_limited', 'Too many login attempts', 429, $correlationId);
-                        return;
-                    }
-                } else {
-                    if (!$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60)) {
-                        $this->emitJsonError('rate_limited', 'Too many API requests', 429, $correlationId);
-                        return;
-                    }
-                }
-            }
-
-            if ($request->path() === '/login' && $request->method() === 'POST') {
+            // The limit belongs to the matched route, so no spelling of the address can avoid it.
+            if (($matched['rate_limit'] ?? null) === 'login') {
                 if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900)) {
-                    $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
+                    if ($isApi) {
+                        $this->emitJsonError('rate_limited', 'Too many login attempts', 429, $correlationId);
+                    } else {
+                        $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
+                    }
                     return;
                 }
+            } elseif ($isApi && !$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60)) {
+                $this->emitJsonError('rate_limited', 'Too many API requests', 429, $correlationId);
+                return;
             }
 
-            $matched = $this->router->match($request);
             if ($matched === null) {
-                if (str_starts_with($request->path(), '/api/')) {
+                if ($isApi) {
                     $this->responder->emit(Response::html('<h1>Not Found</h1>', 404), $this->securityHeaders($correlationId));
                     return;
                 }
@@ -241,6 +255,13 @@ final class App
             $response = $handler($request, $params);
 
             $this->responder->emit($response, $this->securityHeaders($correlationId));
+        } catch (InvalidInputException $e) {
+            if (str_starts_with($request->path(), '/api/')) {
+                $this->emitJsonError('validation_error', $e->getMessage(), 422, $correlationId);
+                return;
+            }
+
+            $this->emitErrorPage(400, 'errors.invalid_input', $correlationId, 'errors.title_500');
         } catch (\RuntimeException $e) {
             if (str_starts_with($request->path(), '/api/')) {
                 $isAuth = $e->getMessage() === 'Unauthorized' || $e->getMessage() === 'Authentication required';
@@ -302,6 +323,16 @@ final class App
         return $this->retentionService;
     }
 
+    public function auth(): AuthService
+    {
+        return $this->auth;
+    }
+
+    public function tokens(): TokenService
+    {
+        return $this->tokenService;
+    }
+
     public function db(): Database
     {
         return $this->db;
@@ -329,12 +360,13 @@ final class App
         $this->router->add('GET', '/index.php', fn(Request $r, array $p = []) => $this->web->home($r));
         $this->router->add('POST', '/index.php', fn(Request $r, array $p = []) => $this->web->home($r));
         $this->router->add('GET', '/login', fn(Request $r, array $p = []) => $this->web->login($r));
-        $this->router->add('POST', '/login', fn(Request $r, array $p = []) => $this->web->login($r));
+        $this->router->add('POST', '/login', fn(Request $r, array $p = []) => $this->web->login($r), 'login');
         $this->router->add('POST', '/logout', fn(Request $r, array $p = []) => $this->web->logout($r));
         $this->router->add('GET', '/dashboard', fn(Request $r, array $p = []) => $this->web->dashboard($r));
         $this->router->add('POST', '/projects', fn(Request $r, array $p = []) => $this->web->createProject($r));
         $this->router->add('GET', '/projects/{id}', fn(Request $r, array $p) => $this->web->showProject($r, $p));
         $this->router->add('POST', '/projects/{id}/members', fn(Request $r, array $p) => $this->web->addProjectMember($r, $p));
+        $this->router->add('POST', '/projects/{id}/members/remove', fn(Request $r, array $p) => $this->web->removeProjectMember($r, $p));
         $this->router->add('POST', '/projects/{id}/notifications', fn(Request $r, array $p) => $this->web->addProjectNotification($r, $p));
         $this->router->add('POST', '/projects/{id}/scans', fn(Request $r, array $p) => $this->web->createScan($r, $p));
         $this->router->add('POST', '/projects/{id}/saved-views', fn(Request $r, array $p) => $this->web->saveView($r, $p));
@@ -349,7 +381,11 @@ final class App
         $this->router->add('POST', '/api-tokens', fn(Request $r, array $p = []) => $this->web->createApiToken($r));
 
         // API routes
-        $this->router->add('POST', '/api/v1/auth/login', fn(Request $r, array $p = []) => $this->api->login($r));
+        $this->router->add('POST', '/api/v1/auth/login', fn(Request $r, array $p = []) => $this->api->login($r), 'login');
+        $this->router->add('POST', '/api/v1/auth/logout', fn(Request $r, array $p = []) => $this->api->logout($r));
+        $this->router->add('GET', '/api/v1/tokens', fn(Request $r, array $p = []) => $this->api->listTokens($r));
+        $this->router->add('POST', '/api/v1/tokens/{tokenId}/revoke', fn(Request $r, array $p) => $this->api->revokeToken($r, $p));
+        $this->router->add('POST', '/api/v1/projects/{projectId}/members/remove', fn(Request $r, array $p) => $this->api->removeProjectMember($r, $p));
         $this->router->add('POST', '/api/v1/projects', fn(Request $r, array $p = []) => $this->api->createProject($r));
         $this->router->add('POST', '/api/v1/scans', fn(Request $r, array $p = []) => $this->api->createScan($r));
         $this->router->add('GET', '/api/v1/scans/{scanId}', fn(Request $r, array $p) => $this->api->showScan($r, $p));
@@ -368,14 +404,7 @@ final class App
      */
     private function securityHeaders(string $correlationId): array
     {
-        return [
-            'X-Frame-Options' => 'DENY',
-            'X-Content-Type-Options' => 'nosniff',
-            'Referrer-Policy' => 'strict-origin-when-cross-origin',
-            'Permissions-Policy' => 'geolocation=(), microphone=(), camera=()',
-            'Content-Security-Policy' => "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';",
-            'X-Correlation-Id' => $correlationId,
-        ];
+        return SecurityHeaders::ALL + ['X-Correlation-Id' => $correlationId];
     }
 
     /**

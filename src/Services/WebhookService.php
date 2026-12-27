@@ -6,10 +6,12 @@ namespace BacklinkChecker\Services;
 
 use BacklinkChecker\Config\Config;
 use BacklinkChecker\Database\Database;
-use BacklinkChecker\Security\SsrfGuard;
 
 final class WebhookService
 {
+    /** Values that .env.example has or had. */
+    private const PUBLIC_SECRETS = ['', 'change_webhook_secret'];
+
     public function __construct(
         private readonly HttpClient $http,
         private readonly Database $db,
@@ -47,23 +49,13 @@ final class WebhookService
      */
     public function deliver(array $notification, array $payload, int $attempt = 1): array
     {
-        // SSRF protection: block webhook delivery to internal/private network addresses
-        $destination = (string) $notification['destination'];
-        try {
-            SsrfGuard::assertExternalUrl($destination);
-        } catch (\InvalidArgumentException) {
-            return ['success' => false, 'status_code' => 0, 'response' => 'Blocked by SSRF protection'];
-        }
-
         $body = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
-        $secret = (string) ($notification['secret'] ?: $this->config->string('WEBHOOK_SIGNING_SECRET'));
-        $signature = hash_hmac('sha256', $body, $secret);
+        $secret = $this->signingSecret($notification);
 
         $response = $this->http->postJson(
             (string) $notification['destination'],
             $payload,
-            [
-                'X-Backlink-Signature' => $signature,
+            ($secret === null ? [] : ['X-Backlink-Signature' => hash_hmac('sha256', $body, $secret)]) + [
                 'X-Backlink-Event' => (string) ($payload['event'] ?? 'scan.completed'),
                 'X-Backlink-Attempt' => (string) $attempt,
             ]
@@ -95,5 +87,17 @@ final class WebhookService
             'status_code' => (int) ($response['status'] ?? 0),
             'response' => $responseText,
         ];
+    }
+
+    /**
+     * A signature with an empty or published secret proves nothing, so the request is sent without one instead.
+     *
+     * @param array<string, mixed> $notification
+     */
+    private function signingSecret(array $notification): ?string
+    {
+        $secret = (string) (($notification['secret'] ?? '') ?: $this->config->string('WEBHOOK_SIGNING_SECRET'));
+
+        return in_array($secret, self::PUBLIC_SECRETS, true) ? null : $secret;
     }
 }

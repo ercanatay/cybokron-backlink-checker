@@ -31,12 +31,15 @@ final class Request
         return strtoupper($this->server['REQUEST_METHOD'] ?? 'GET');
     }
 
+    /**
+     * Path without trailing slashes. Routing, rate limits and logs all use this value, so "/login/" is "/login" everywhere.
+     */
     public function path(): string
     {
         $uri = $this->server['REQUEST_URI'] ?? '/';
         $path = parse_url($uri, PHP_URL_PATH);
 
-        return $path === false || $path === null ? '/' : $path;
+        return is_string($path) ? (rtrim($path, '/') ?: '/') : '/';
     }
 
     public function host(): string
@@ -59,6 +62,19 @@ final class Request
         $decoded = json_decode($this->rawBody, true);
 
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * Fields of the request body, from JSON or a form.
+     */
+    public function input(): Input
+    {
+        return new Input($this->isJson() ? $this->json() : $this->post);
+    }
+
+    public function queryInput(): Input
+    {
+        return new Input($this->query);
     }
 
     public function header(string $key): ?string

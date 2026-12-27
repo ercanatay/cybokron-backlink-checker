@@ -1,6 +1,7 @@
 <?php
 
 use BacklinkChecker\Support\ResultFilters;
+use BacklinkChecker\Support\ViewFormatter;
 
 /**
  * @var array<string, mixed> $project
@@ -9,7 +10,7 @@ use BacklinkChecker\Support\ResultFilters;
  * @var array<int, array<string, mixed>> $notifications
  * @var array<int, array<string, mixed>> $savedViews Views of the signed-in user
  * @var array<int, array<string, mixed>> $schedules
- * @var bool $canEdit May queue scans and add notifications
+ * @var bool $canEdit May queue scans and add schedules and notifications
  * @var bool $canManageMembers
  * @var array{type: string, message: string}|null $flash
  * @var string|null $errorField Id of the field that caused the error in $flash
@@ -132,7 +133,7 @@ $filterTags = static function (string $json) use ($t): array {
                 <tr>
                   <td class="full" data-label="<?= $e($t('schedule.name')) ?>"><strong class="break"><bdi><?= $e($schedule['name']) ?></bdi></strong></td>
                   <td class="full" data-label="<?= $e($t('schedule.rrule')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($schedule['rrule']) ?></span></td>
-                  <td class="full" data-label="<?= $e($t('schedule.next_run')) ?>"><?= $format->time($schedule['next_run_at']) ?: $partial('not_available') ?></td>
+                  <td class="full" data-label="<?= $e($t('schedule.next_run')) ?>"><?= ((int) $schedule['is_active'] === 1 ? $format->time($schedule['next_run_at']) : '') ?: $partial('not_available') ?></td>
                 </tr>
               <?php endforeach; ?>
             </tbody>
@@ -143,7 +144,8 @@ $filterTags = static function (string $json) use ($t): array {
         <h3><?= $e($t('schedule.create')) ?></h3>
         <form method="post" action="<?= $path ?>/schedules">
           <?= $csrf ?>
-          <fieldset>
+          <fieldset<?= $disabled($canEdit) ?>>
+            <?= $canEdit ? '' : $locked('project.schedules_locked') ?>
             <div class="f">
               <label for="schedule-name"><?= $e($t('schedule.name')) ?></label>
               <input id="schedule-name" type="text" name="name" required dir="auto">
@@ -151,11 +153,11 @@ $filterTags = static function (string $json) use ($t): array {
             <div class="formrow">
               <div class="f">
                 <label for="schedule-timezone"><?= $e($t('schedule.timezone')) ?></label>
-                <input id="schedule-timezone" type="text" name="timezone" value="UTC" dir="ltr">
+                <input id="schedule-timezone" type="text" name="timezone" value="UTC" dir="ltr"<?= $invalid('schedule-timezone') ?>>
               </div>
               <div class="f">
                 <label for="schedule-root-domain"><?= $e($t('project.root_domain')) ?></label>
-                <input id="schedule-root-domain" class="m" type="text" name="root_domain" value="<?= $e($project['root_domain']) ?>" required dir="ltr">
+                <input id="schedule-root-domain" class="m" type="text" name="root_domain" value="<?= $e($project['root_domain']) ?>" required dir="ltr"<?= $invalid('schedule-root-domain') ?>>
               </div>
             </div>
             <div class="f">
@@ -165,9 +167,9 @@ $filterTags = static function (string $json) use ($t): array {
             </div>
             <div class="f">
               <label for="schedule-targets"><?= $e($t('scan.urls')) ?></label>
-              <textarea id="schedule-targets" class="m" name="targets" rows="4" required dir="ltr" spellcheck="false"></textarea>
+              <textarea id="schedule-targets" class="m" name="targets" rows="4" required dir="ltr" spellcheck="false"<?= $invalid('schedule-targets') ?>></textarea>
             </div>
-            <div class="actions"><button type="submit" class="btn"><?= $e($t('schedule.create')) ?></button></div>
+            <div class="actions"><button type="submit" class="btn"<?= $disabled($canEdit) ?>><?= $e($t('schedule.create')) ?></button></div>
           </fieldset>
         </form>
       </div>
@@ -278,7 +280,7 @@ $filterTags = static function (string $json) use ($t): array {
               <?php foreach ($notifications as $notification): ?>
                 <tr>
                   <td class="full" data-label="<?= $e($t('notification.channel')) ?>"><span class="tag"><?= $e($t('channel.' . $notification['channel'])) ?></span></td>
-                  <td class="full" data-label="<?= $e($t('notification.destination')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($notification['destination']) ?></span></td>
+                  <td class="full" data-label="<?= $e($t('notification.destination')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($canEdit ? $notification['destination'] : ViewFormatter::maskDestination($notification['destination'])) ?></span></td>
                 </tr>
               <?php endforeach; ?>
             </tbody>
@@ -322,8 +324,11 @@ $filterTags = static function (string $json) use ($t): array {
           <caption class="sr"><?= $e($t('project.members')) ?></caption>
           <thead>
             <tr>
-              <th scope="col" style="width:70%"><?= $e($t('auth.email')) ?></th>
-              <th scope="col" style="width:30%"><?= $e($t('project.role')) ?></th>
+              <th scope="col" style="width:<?= $canManageMembers ? 50 : 70 ?>%"><?= $e($t('auth.email')) ?></th>
+              <th scope="col" style="width:<?= $canManageMembers ? 24 : 30 ?>%"><?= $e($t('project.role')) ?></th>
+              <?php if ($canManageMembers): ?>
+                <th scope="col" style="width:26%"><?= $e($t('common.actions')) ?></th>
+              <?php endif; ?>
             </tr>
           </thead>
           <tbody>
@@ -331,6 +336,15 @@ $filterTags = static function (string $json) use ($t): array {
               <tr>
                 <td class="full" data-label="<?= $e($t('auth.email')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($member['email']) ?></span></td>
                 <td data-label="<?= $e($t('project.role')) ?>"><span class="tag role"><?= $e($t('role.' . $member['role'])) ?></span></td>
+                <?php if ($canManageMembers): ?>
+                  <td data-label="<?= $e($t('common.actions')) ?>">
+                    <form method="post" action="<?= $path ?>/members/remove">
+                      <?= $csrf ?>
+                      <input type="hidden" name="email" value="<?= $e($member['email']) ?>">
+                      <button type="submit" class="btn quiet" aria-label="<?= $e($t('common.delete') . ': ' . $member['email']) ?>"><?= $e($t('common.delete')) ?></button>
+                    </form>
+                  </td>
+                <?php endif; ?>
               </tr>
             <?php endforeach; ?>
           </tbody>

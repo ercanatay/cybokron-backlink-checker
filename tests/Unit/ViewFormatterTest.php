@@ -60,4 +60,16 @@ return static function (TestRunner $t): void {
         $t->assertSame('Türkçe', ViewFormatter::localeName('tr-TR'));
         $t->assertSame('xx-XX', ViewFormatter::localeName('xx-XX'));
     });
+
+    $t->test('masked destination keeps the host only', static function () use ($t): void {
+        foreach ([
+            'https://hooks.slack.com/services/T0/B0/secret' => 'hooks.slack.com/…',
+            'https://user:secret@example.com:8443/x?key=secret' => 'example.com/…',
+            'ada@example.com' => '…@example.com',
+            'secret' => '…',
+            '' => '…',
+        ] as $destination => $expected) {
+            $t->assertSame($expected, ViewFormatter::maskDestination($destination));
+        }
+    });
 };

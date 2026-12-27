@@ -5,6 +5,7 @@ use BacklinkChecker\Support\ResultFilters;
 /**
  * @var array<string, mixed> $project
  * @var array<string, mixed> $scan
+ * @var bool $canEdit May cancel the scan
  * @var array<int, array<string, mixed>> $results Results that match $filters
  * @var array<string, mixed> $trend ScanService::trendAgainstPrevious()
  * @var array{status: string, link_type: string, search: string, sort: string} $filters
@@ -14,7 +15,7 @@ $id = (int) $scan['id'];
 $path = '/scans/' . $id;
 $status = (string) $scan['status'];
 $processed = (int) $scan['processed_targets'];
-$canCancel = in_array($status, ['queued', 'running'], true);
+$canCancel = $canEdit && in_array($status, ['queued', 'running'], true);
 // Sorting hides no result, so it is neither listed nor cleared with the filters.
 $activeFilters = array_diff_key(ResultFilters::active($filters), ['sort' => true]);
 $emptyHelp = match (true) {

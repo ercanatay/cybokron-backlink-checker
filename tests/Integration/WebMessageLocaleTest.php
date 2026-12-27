@@ -32,6 +32,7 @@ return static function (TestRunner $t): void {
         try {
             $app = new App(dirname(__DIR__, 2));
             $userId = (int) $app->db()->fetchOne('SELECT id FROM users ORDER BY id LIMIT 1')['id'];
+            $app->db()->execute('UPDATE users SET locale = ? WHERE id = ?', [$locale, $userId]);
             $_SESSION['user'] = ['id' => $userId, 'email' => 'a@example.com', 'display_name' => 'A', 'locale' => $locale, 'roles' => ['admin']];
 
             $post = static function (string $path, array $fields, array $server = []) use ($app): string {

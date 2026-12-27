@@ -39,7 +39,7 @@ final class TokenAuthService
         }
 
         $user = $this->auth->userWithRoles((int) $token['user_id']);
-        if ($user === null) {
+        if ($user === null || (int) $user['is_active'] !== 1) {
             return null;
         }
 
