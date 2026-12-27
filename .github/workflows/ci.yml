@@ -1,5 +1,6 @@
 name: CI
 
+# A tag of an action can be moved to other code, a commit cannot. Dependabot proposes updates.
 on:
   push:
   pull_request:
@@ -12,15 +13,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.4'
-          extensions: curl, dom, intl, pdo_sqlite
+          extensions: curl, dom, intl, pdo_sqlite, zip
 
       - name: Install dependencies (if composer.lock exists)
         run: |
@@ -33,3 +34,30 @@ jobs:
 
       - name: Tests
         run: php tests/run.php
+
+  docker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check docker-compose.yml
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+      - name: Build the image
+        run: docker build --tag backlink-checker .
+
+      - name: The image starts without root rights and contains no secrets
+        run: |
+          docker run --rm --env BOOTSTRAP_ADMIN_PASSWORD="$(openssl rand -hex 12)" backlink-checker sh -c '
+            set -e
+            test "$(id -un)" = www-data
+            test ! -e .env
+            test ! -w src
+            php bin/migrate.php
+            php bin/user.php list
+          '
