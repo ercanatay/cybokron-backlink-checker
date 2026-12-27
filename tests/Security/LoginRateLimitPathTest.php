@@ -19,7 +19,7 @@ return static function (TestRunner $t): void {
             'sql' => ["INSERT INTO rate_limits(key, window_started_at, hit_count) VALUES ('login:127.0.0.1', '" . gmdate('c', time() - time() % 900) . "', 10)"],
         ];
     };
-    $counters = 'SELECT key, hit_count FROM rate_limits ORDER BY key';
+    $counters = "SELECT key, hit_count FROM rate_limits WHERE key NOT LIKE 'login-account:%' ORDER BY key";
 
     $t->test('every spelling of a login address shares one limit', static function () use ($t, $request, $exhausted, $counters): void {
         foreach (['/login', '/login/', '/login//', '/login/?next=1', '/api/v1/auth/login', '/api/v1/auth/login/', '/api/v1/auth/login//'] as $path) {

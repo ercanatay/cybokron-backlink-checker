@@ -78,7 +78,7 @@ final class WebController
         $email = trim($input->string('email'));
         $password = $input->string('password');
 
-        $user = $this->login->attempt($email, $password);
+        $user = $this->login->attempt($email, $password, $request->ip());
         if ($user === null) {
             return Response::html($this->render('login', ['error' => $this->t('auth.failed')]), 401);
         }

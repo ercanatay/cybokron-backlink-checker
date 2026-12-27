@@ -14,6 +14,7 @@ use BacklinkChecker\Domain\Url\LinkClassifier;
 use BacklinkChecker\Domain\Url\UrlNormalizer;
 use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Exceptions\InvalidInputException;
+use BacklinkChecker\Exceptions\LoginLimitException;
 use BacklinkChecker\Http\RateLimiter;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Responder;
@@ -110,7 +111,7 @@ final class App
         $settings = new SettingsService($this->db);
         $telemetry = new TelemetryService($this->config, $this->db);
         $audit = new AuditService($this->db);
-        $login = new LoginService($auth, $audit);
+        $login = new LoginService($this->db, $this->config, $auth, $audit, $this->rateLimiter);
         $updater = new UpdaterService($this->config, $this->db, $settings, $queue, $this->logger, $this->rootPath);
 
         $projectService = new ProjectService($this->db, $normalizer);
@@ -255,12 +256,7 @@ final class App
             // The limit belongs to the matched route, so no spelling of the address can avoid it.
             if (($matched['rate_limit'] ?? null) === 'login') {
                 if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900, $this->logLimit('login'))) {
-                    if ($isApi) {
-                        $this->emitJsonError('rate_limited', 'Too many login attempts', 429, $correlationId);
-                    } else {
-                        $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
-                    }
-                    return;
+                    throw new LoginLimitException('Too many login attempts');
                 }
             } elseif ($isApi && !$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60, $this->logLimit('api'))) {
                 $this->emitJsonError('rate_limited', 'Too many API requests', 429, $correlationId);
@@ -289,6 +285,13 @@ final class App
             }
 
             $this->emitErrorPage(400, 'errors.invalid_input', $correlationId, 'errors.title_500');
+        } catch (LoginLimitException $e) {
+            if (str_starts_with($request->path(), '/api/')) {
+                $this->emitJsonError('rate_limited', $e->getMessage(), 429, $correlationId);
+                return;
+            }
+
+            $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
         } catch (\RuntimeException $e) {
             if (str_starts_with($request->path(), '/api/')) {
                 $isAuth = $e->getMessage() === 'Unauthorized' || $e->getMessage() === 'Authentication required';

@@ -35,6 +35,7 @@ final class Config
             'COOKIE_SECURE' => 'false',
             'COOKIE_SAMESITE' => 'Lax',
             'RATE_LIMIT_LOGIN_PER_15_MIN' => '10',
+            'RATE_LIMIT_LOGIN_ACCOUNT_PER_15_MIN' => '30',
             'RATE_LIMIT_API_PER_MIN' => '120',
             'MOZ_ACCESS_ID' => '',
             'MOZ_SECRET_KEY' => '',

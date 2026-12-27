@@ -44,7 +44,7 @@ final class ApiController
         $name = $input->string('token_name', 'API Token');
         $scopes = $input->lines('scopes');
 
-        $user = $this->login->attempt($email, $password);
+        $user = $this->login->attempt($email, $password, $request->ip());
         if ($user === null) {
             return $this->error('auth_failed', 'Invalid credentials', 401);
         }

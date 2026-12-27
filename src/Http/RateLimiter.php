@@ -41,4 +41,12 @@ final class RateLimiter
 
         return $hits <= $limit;
     }
+
+    /**
+     * Removes one counted request, for example a login that turned out to be right.
+     */
+    public function takeBack(string $key): void
+    {
+        $this->db->execute('UPDATE rate_limits SET hit_count = hit_count - 1 WHERE key = ? AND hit_count > 0', [$key]);
+    }
 }
