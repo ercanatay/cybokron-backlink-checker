@@ -202,32 +202,26 @@ final class App
         }
 
         try {
-            $isApiLogin = $request->path() === '/api/v1/auth/login' && $request->method() === 'POST';
+            $isApi = str_starts_with($request->path(), '/api/');
+            $matched = $this->router->match($request);
 
-            if (str_starts_with($request->path(), '/api/')) {
-                if ($isApiLogin) {
-                    if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900)) {
-                        $this->emitJsonError('rate_limited', 'Too many login attempts', 429, $correlationId);
-                        return;
-                    }
-                } else {
-                    if (!$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60)) {
-                        $this->emitJsonError('rate_limited', 'Too many API requests', 429, $correlationId);
-                        return;
-                    }
-                }
-            }
-
-            if ($request->path() === '/login' && $request->method() === 'POST') {
+            // The limit belongs to the matched route, so no spelling of the address can avoid it.
+            if (($matched['rate_limit'] ?? null) === 'login') {
                 if (!$this->rateLimiter->hit('login:' . $request->ip(), $this->config->int('RATE_LIMIT_LOGIN_PER_15_MIN', 10), 900)) {
-                    $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
+                    if ($isApi) {
+                        $this->emitJsonError('rate_limited', 'Too many login attempts', 429, $correlationId);
+                    } else {
+                        $this->emitErrorPage(429, 'errors.login_limit', $correlationId);
+                    }
                     return;
                 }
+            } elseif ($isApi && !$this->rateLimiter->hit('api:' . $request->ip(), $this->config->int('RATE_LIMIT_API_PER_MIN', 120), 60)) {
+                $this->emitJsonError('rate_limited', 'Too many API requests', 429, $correlationId);
+                return;
             }
 
-            $matched = $this->router->match($request);
             if ($matched === null) {
-                if (str_starts_with($request->path(), '/api/')) {
+                if ($isApi) {
                     $this->responder->emit(Response::html('<h1>Not Found</h1>', 404), $this->securityHeaders($correlationId));
                     return;
                 }
@@ -329,7 +323,7 @@ final class App
         $this->router->add('GET', '/index.php', fn(Request $r, array $p = []) => $this->web->home($r));
         $this->router->add('POST', '/index.php', fn(Request $r, array $p = []) => $this->web->home($r));
         $this->router->add('GET', '/login', fn(Request $r, array $p = []) => $this->web->login($r));
-        $this->router->add('POST', '/login', fn(Request $r, array $p = []) => $this->web->login($r));
+        $this->router->add('POST', '/login', fn(Request $r, array $p = []) => $this->web->login($r), 'login');
         $this->router->add('POST', '/logout', fn(Request $r, array $p = []) => $this->web->logout($r));
         $this->router->add('GET', '/dashboard', fn(Request $r, array $p = []) => $this->web->dashboard($r));
         $this->router->add('POST', '/projects', fn(Request $r, array $p = []) => $this->web->createProject($r));
@@ -349,7 +343,7 @@ final class App
         $this->router->add('POST', '/api-tokens', fn(Request $r, array $p = []) => $this->web->createApiToken($r));
 
         // API routes
-        $this->router->add('POST', '/api/v1/auth/login', fn(Request $r, array $p = []) => $this->api->login($r));
+        $this->router->add('POST', '/api/v1/auth/login', fn(Request $r, array $p = []) => $this->api->login($r), 'login');
         $this->router->add('POST', '/api/v1/projects', fn(Request $r, array $p = []) => $this->api->createProject($r));
         $this->router->add('POST', '/api/v1/scans', fn(Request $r, array $p = []) => $this->api->createScan($r));
         $this->router->add('GET', '/api/v1/scans/{scanId}', fn(Request $r, array $p) => $this->api->showScan($r, $p));
