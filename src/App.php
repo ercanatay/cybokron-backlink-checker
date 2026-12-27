@@ -13,11 +13,13 @@ use BacklinkChecker\Database\Migrator;
 use BacklinkChecker\Domain\Url\LinkClassifier;
 use BacklinkChecker\Domain\Url\UrlNormalizer;
 use BacklinkChecker\Exceptions\CsrfException;
+use BacklinkChecker\Exceptions\InvalidInputException;
 use BacklinkChecker\Http\RateLimiter;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Responder;
 use BacklinkChecker\Http\Response;
 use BacklinkChecker\Http\Router;
+use BacklinkChecker\Http\SecurityHeaders;
 use BacklinkChecker\Http\SessionManager;
 use BacklinkChecker\I18n\LocaleDetector;
 use BacklinkChecker\I18n\Translator;
@@ -194,6 +196,18 @@ final class App
         $request = $request ?? Request::fromGlobals();
         $correlationId = $request->header('X-Correlation-Id') ?: \BacklinkChecker\Support\Uuid::v4();
 
+        // Buffered output cannot send the headers early, and headers set first survive a fatal error in a handler.
+        ob_start();
+        try {
+            SecurityHeaders::send(['X-Correlation-Id' => $correlationId]);
+            $this->handle($request, $correlationId);
+        } finally {
+            ob_end_flush();
+        }
+    }
+
+    private function handle(Request $request, string $correlationId): void
+    {
         if ($this->config->bool('SECURITY_FORCE_HTTPS', false)
             && ($request->server['HTTPS'] ?? 'off') !== 'on'
             && php_sapi_name() !== 'cli-server') {
@@ -235,6 +249,13 @@ final class App
             $response = $handler($request, $params);
 
             $this->responder->emit($response, $this->securityHeaders($correlationId));
+        } catch (InvalidInputException $e) {
+            if (str_starts_with($request->path(), '/api/')) {
+                $this->emitJsonError('validation_error', $e->getMessage(), 422, $correlationId);
+                return;
+            }
+
+            $this->emitErrorPage(400, 'errors.invalid_input', $correlationId, 'errors.title_500');
         } catch (\RuntimeException $e) {
             if (str_starts_with($request->path(), '/api/')) {
                 $isAuth = $e->getMessage() === 'Unauthorized' || $e->getMessage() === 'Authentication required';
@@ -362,14 +383,7 @@ final class App
      */
     private function securityHeaders(string $correlationId): array
     {
-        return [
-            'X-Frame-Options' => 'DENY',
-            'X-Content-Type-Options' => 'nosniff',
-            'Referrer-Policy' => 'strict-origin-when-cross-origin',
-            'Permissions-Policy' => 'geolocation=(), microphone=(), camera=()',
-            'Content-Security-Policy' => "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';",
-            'X-Correlation-Id' => $correlationId,
-        ];
+        return SecurityHeaders::ALL + ['X-Correlation-Id' => $correlationId];
     }
 
     /**

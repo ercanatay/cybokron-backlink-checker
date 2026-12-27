@@ -64,6 +64,19 @@ final class Request
         return is_array($decoded) ? $decoded : [];
     }
 
+    /**
+     * Fields of the request body, from JSON or a form.
+     */
+    public function input(): Input
+    {
+        return new Input($this->isJson() ? $this->json() : $this->post);
+    }
+
+    public function queryInput(): Input
+    {
+        return new Input($this->query);
+    }
+
     public function header(string $key): ?string
     {
         $normalized = 'HTTP_' . strtoupper(str_replace('-', '_', $key));

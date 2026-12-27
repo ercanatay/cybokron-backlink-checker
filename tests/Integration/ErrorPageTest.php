@@ -53,6 +53,14 @@ return static function (TestRunner $t): void {
         $t->assertTrue(str_contains($response['log'], 'csrf_rejected'), 'reference can be found in the log');
     });
 
+    $t->test('a reference with invalid UTF-8 still produces a log entry', static function () use ($t): void {
+        $file = sys_get_temp_dir() . '/backlink_checker_log_' . uniqid('', true);
+        (new BacklinkChecker\Logging\JsonLogger($file))->warning('csrf_rejected', ['correlation_id' => "ref\xff"]);
+        $entry = json_decode((string) file_get_contents($file), true);
+        unlink($file);
+        $t->assertSame(['csrf_rejected', "ref\u{FFFD}"], [$entry['message'], $entry['context']['correlation_id']]);
+    });
+
     $t->test('form without a token is rejected when the session has none', static function () use ($t, $request, $contains, $user): void {
         $forms = [
             ['/login', ['email' => 'admin@example.com', 'password' => 'ChangeThisNow!'], []],

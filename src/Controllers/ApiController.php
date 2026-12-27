@@ -34,14 +34,11 @@ final class ApiController
 
     public function login(Request $request): Response
     {
-        $payload = $request->isJson() ? $request->json() : $request->post;
-        $email = (string) ($payload['email'] ?? '');
-        $password = (string) ($payload['password'] ?? '');
-        $name = (string) ($payload['token_name'] ?? 'API Token');
-        $scopes = $payload['scopes'] ?? ['*'];
-        if (!is_array($scopes)) {
-            $scopes = ['*'];
-        }
+        $input = $request->input();
+        $email = $input->string('email');
+        $password = $input->string('password');
+        $name = $input->string('token_name', 'API Token');
+        $scopes = $input->has('scopes') ? $input->lines('scopes') : ['*'];
 
         $user = $this->auth->authenticate($email, $password);
         if ($user === null) {
@@ -64,15 +61,13 @@ final class ApiController
     public function createProject(Request $request): Response
     {
         $user = $this->requireTokenUser($request, ['projects:write']);
-        $payload = $request->isJson() ? $request->json() : $request->post;
+        $input = $request->input();
+        $name = $input->string('name');
+        $rootDomain = $input->string('root_domain');
+        $description = $input->string('description');
 
         try {
-            $projectId = $this->projects->create(
-                (int) $user['id'],
-                (string) ($payload['name'] ?? ''),
-                (string) ($payload['root_domain'] ?? ''),
-                (string) ($payload['description'] ?? '')
-            );
+            $projectId = $this->projects->create((int) $user['id'], $name, $rootDomain, $description);
 
             return Response::json(['project_id' => $projectId], 201);
         } catch (ValidationException $e) {
@@ -85,30 +80,20 @@ final class ApiController
     public function createScan(Request $request): Response
     {
         $user = $this->requireTokenUser($request, ['scans:write']);
-        $payload = $request->isJson() ? $request->json() : $request->post;
+        $input = $request->input();
 
-        $projectId = (int) ($payload['project_id'] ?? 0);
+        $projectId = $input->int('project_id');
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
         if ($project === null) {
             return $this->error('forbidden', 'Project access denied', 403);
         }
 
-        $urls = $payload['urls'] ?? [];
-        if (is_string($urls)) {
-            $urls = preg_split('/\r\n|\r|\n/', $urls) ?: [];
-        }
-        if (!is_array($urls)) {
-            $urls = [];
-        }
+        $rootDomain = $input->string('root_domain', (string) $project['root_domain']);
+        $urls = $input->lines('urls');
+        $provider = $input->string('provider', 'moz');
 
         try {
-            $scanId = $this->scans->createScan(
-                $projectId,
-                (int) $user['id'],
-                (string) ($payload['root_domain'] ?? $project['root_domain']),
-                array_map(static fn($v): string => (string) $v, $urls),
-                (string) ($payload['provider'] ?? 'moz')
-            );
+            $scanId = $this->scans->createScan($projectId, (int) $user['id'], $rootDomain, $urls, $provider);
 
             return Response::json(['scan_id' => $scanId], 202);
         } catch (ValidationException $e) {
@@ -157,11 +142,12 @@ final class ApiController
             return $this->error('forbidden', 'Project access denied', 403);
         }
 
+        $query = $request->queryInput();
         $filters = [
-            'status' => (string) ($request->query['status'] ?? ''),
-            'link_type' => (string) ($request->query['link_type'] ?? ''),
-            'search' => (string) ($request->query['search'] ?? ''),
-            'sort' => (string) ($request->query['sort'] ?? 'id_desc'),
+            'status' => $query->string('status'),
+            'link_type' => $query->string('link_type'),
+            'search' => $query->string('search'),
+            'sort' => $query->string('sort', 'id_desc'),
         ];
 
         $results = $this->scans->results($scanId, $filters);
@@ -195,29 +181,22 @@ final class ApiController
     public function createSchedule(Request $request): Response
     {
         $user = $this->requireTokenUser($request, ['schedules:write']);
-        $payload = $request->isJson() ? $request->json() : $request->post;
+        $input = $request->input();
 
-        $projectId = (int) ($payload['project_id'] ?? 0);
+        $projectId = $input->int('project_id');
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
         if ($project === null) {
             return $this->error('forbidden', 'Project access denied', 403);
         }
 
-        $targets = $payload['targets'] ?? [];
-        if (!is_array($targets)) {
-            $targets = preg_split('/\r\n|\r|\n/', (string) $targets) ?: [];
-        }
+        $name = $input->string('name', 'Scheduled Scan');
+        $rootDomain = $input->string('root_domain', (string) $project['root_domain']);
+        $targets = $input->lines('targets');
+        $rrule = $input->string('rrule', 'FREQ=HOURLY;INTERVAL=24');
+        $timezone = $input->string('timezone', 'UTC');
 
         try {
-            $scheduleId = $this->schedules->create(
-                $projectId,
-                (int) $user['id'],
-                (string) ($payload['name'] ?? 'Scheduled Scan'),
-                (string) ($payload['root_domain'] ?? $project['root_domain']),
-                array_map(static fn($v): string => (string) $v, $targets),
-                (string) ($payload['rrule'] ?? 'FREQ=HOURLY;INTERVAL=24'),
-                (string) ($payload['timezone'] ?? 'UTC')
-            );
+            $scheduleId = $this->schedules->create($projectId, (int) $user['id'], $name, $rootDomain, $targets, $rrule, $timezone);
 
             return Response::json(['schedule_id' => $scheduleId], 201);
         } catch (ValidationException $e) {
@@ -260,12 +239,12 @@ final class ApiController
     public function testWebhook(Request $request): Response
     {
         $this->requireTokenUser($request, ['webhooks:test']);
-        $payload = $request->isJson() ? $request->json() : $request->post;
+        $input = $request->input();
 
         $notification = [
             'id' => 0,
-            'destination' => (string) ($payload['url'] ?? ''),
-            'secret' => (string) ($payload['secret'] ?? ''),
+            'destination' => $input->string('url'),
+            'secret' => $input->string('secret'),
         ];
 
         if ($notification['destination'] === '') {

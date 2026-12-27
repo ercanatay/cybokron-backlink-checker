@@ -23,7 +23,7 @@ final class Response
     {
         return new self(
             $status,
-            json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}',
+            json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}',
             ['Content-Type' => 'application/json; charset=utf-8']
         );
     }

@@ -63,9 +63,10 @@ final class WebController
         }
 
         $this->requireCsrf($request);
+        $input = $request->input();
 
-        $email = trim((string) ($request->post['email'] ?? ''));
-        $password = (string) ($request->post['password'] ?? '');
+        $email = trim($input->string('email'));
+        $password = $input->string('password');
 
         $user = $this->auth->authenticate($email, $password);
         if ($user === null) {
@@ -101,13 +102,14 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         try {
             $projectId = $this->projects->create(
                 (int) $user['id'],
-                (string) ($request->post['name'] ?? ''),
-                (string) ($request->post['root_domain'] ?? ''),
-                (string) ($request->post['description'] ?? '')
+                $input->string('name'),
+                $input->string('root_domain'),
+                $input->string('description')
             );
             $this->audit->log((int) $user['id'], 'project.create', 'project', (string) $projectId);
             $this->flash('success', $this->t('flash.project_created'));
@@ -167,6 +169,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
@@ -181,8 +184,8 @@ final class WebController
         try {
             $this->projects->addOrUpdateMember(
                 $projectId,
-                (string) ($request->post['email'] ?? ''),
-                (string) ($request->post['role'] ?? 'viewer')
+                $input->string('email'),
+                $input->string('role', 'viewer')
             );
             $this->audit->log((int) $user['id'], 'project.member.upsert', 'project', (string) $projectId);
             $this->flash('success', $this->t('flash.member_updated'));
@@ -200,6 +203,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
@@ -215,9 +219,9 @@ final class WebController
             $this->projects->addNotification(
                 $projectId,
                 (int) $user['id'],
-                (string) ($request->post['channel'] ?? ''),
-                (string) ($request->post['destination'] ?? ''),
-                (string) ($request->post['secret'] ?? '')
+                $input->string('channel'),
+                $input->string('destination'),
+                $input->string('secret')
             );
             $this->flash('success', $this->t('flash.notification_added'));
         } catch (ValidationException $e) {
@@ -234,6 +238,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
@@ -245,15 +250,15 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
-        $urls = preg_split('/\r\n|\r|\n/', (string) ($request->post['urls'] ?? '')) ?: [];
+        $urls = $input->lines('urls');
 
         try {
             $scanId = $this->scans->createScan(
                 $projectId,
                 (int) $user['id'],
-                (string) ($request->post['root_domain'] ?? $project['root_domain']),
+                $input->string('root_domain', (string) $project['root_domain']),
                 $urls,
-                (string) ($request->post['provider'] ?? 'moz')
+                $input->string('provider', 'moz')
             );
             $this->audit->log((int) $user['id'], 'scan.create', 'scan', (string) $scanId, ['project_id' => $projectId]);
             $this->flash('success', $this->t('flash.scan_queued'));
@@ -337,7 +342,7 @@ final class WebController
         $user = $this->requireUser();
 
         $scanId = (int) ($params['scanId'] ?? 0);
-        $format = strtolower((string) ($request->query['format'] ?? 'csv'));
+        $format = strtolower($request->queryInput()->string('format', 'csv'));
 
         $scan = $this->scans->findScan($scanId);
         if ($scan === null) {
@@ -349,7 +354,11 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
-        $exportId = $this->exports->requestExport((int) $scan['id'], (int) $project['id'], (int) $user['id'], $format);
+        try {
+            $exportId = $this->exports->requestExport((int) $scan['id'], (int) $project['id'], (int) $user['id'], $format);
+        } catch (ValidationException) {
+            return Response::html($this->renderError(422, $this->t('errors.invalid_input'), $this->t('errors.title_500')), 422);
+        }
 
         return Response::redirect('/exports/' . $exportId);
     }
@@ -395,6 +404,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         if ($this->projects->findForUser($projectId, (int) $user['id']) === null) {
@@ -404,12 +414,12 @@ final class WebController
         $this->savedViews->save(
             (int) $user['id'],
             $projectId,
-            (string) ($request->post['name'] ?? 'Default View'),
+            $input->string('name', 'Default View'),
             [
-                'status' => (string) ($request->post['status'] ?? ''),
-                'link_type' => (string) ($request->post['link_type'] ?? ''),
-                'search' => (string) ($request->post['search'] ?? ''),
-                'sort' => (string) ($request->post['sort'] ?? 'id_desc'),
+                'status' => $input->string('status'),
+                'link_type' => $input->string('link_type'),
+                'search' => $input->string('search'),
+                'sort' => $input->string('sort', 'id_desc'),
             ]
         );
 
@@ -424,6 +434,7 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         $projectId = (int) ($params['id'] ?? 0);
         $project = $this->projects->findForUser($projectId, (int) $user['id']);
@@ -431,17 +442,17 @@ final class WebController
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
         }
 
-        $targets = preg_split('/\r\n|\r|\n/', (string) ($request->post['targets'] ?? '')) ?: [];
+        $targets = $input->lines('targets');
 
         try {
             $this->schedules->create(
                 $projectId,
                 (int) $user['id'],
-                (string) ($request->post['name'] ?? 'Scheduled Scan'),
-                (string) ($request->post['root_domain'] ?? $project['root_domain']),
+                $input->string('name', 'Scheduled Scan'),
+                $input->string('root_domain', (string) $project['root_domain']),
                 $targets,
-                (string) ($request->post['rrule'] ?? 'FREQ=HOURLY;INTERVAL=24'),
-                (string) ($request->post['timezone'] ?? 'UTC')
+                $input->string('rrule', 'FREQ=HOURLY;INTERVAL=24'),
+                $input->string('timezone', 'UTC')
             );
             $this->flash('success', $this->t('flash.schedule_created'));
         } catch (ValidationException $e) {
@@ -455,9 +466,10 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
-        $name = trim((string) ($request->post['name'] ?? 'Default Token'));
-        $scopesRaw = trim((string) ($request->post['scopes'] ?? 'scans:read'));
+        $name = trim($input->string('name', 'Default Token'));
+        $scopesRaw = trim($input->string('scopes', 'scans:read'));
         $scopes = array_values(array_filter(array_map('trim', explode(',', $scopesRaw))));
 
         $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
@@ -472,11 +484,12 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        $input = $request->input();
 
         // Locale is per-user; telemetry and retention are global (admin-only)
-        $locale = (string) ($request->post['locale'] ?? 'en-US');
+        $locale = $input->string('locale', 'en-US');
         $telemetryEnabled = isset($request->post['telemetry']) && $request->post['telemetry'] === '1';
-        $retentionDays = max(1, (int) ($request->post['retention_days'] ?? 90));
+        $retentionDays = max(1, $input->int('retention_days', 90));
 
         if (in_array($locale, $this->translator->supported(), true)) {
             $this->auth->updateLocale((int) $user['id'], $locale);
@@ -622,8 +635,8 @@ final class WebController
 
     private function requireCsrf(Request $request): void
     {
-        $token = (string) ($request->post['_csrf'] ?? '');
-        if (!$this->csrf->validate($token)) {
+        $token = $request->post['_csrf'] ?? null;
+        if (!is_string($token) || !$this->csrf->validate($token)) {
             throw new CsrfException();
         }
     }
