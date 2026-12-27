@@ -182,7 +182,7 @@ return static function (TestRunner $t): void {
         $known = $add('B@example.com');
         $unknown = $add('nobody@example.com');
         $t->assertSame(['type' => 'success', 'message' => 'If an account with this email exists, it now has this role in the project.'], $known['session']['_flash']);
-        $drop = static fn (array $response): array => [$response['status'], $response['headers']['location'], array_diff_key($response['session'], ['_csrf_token' => 1])];
+        $drop = static fn (array $response): array => [$response['status'], $response['headers']['location'], array_diff_key($response['session'], ['_csrf_token' => 1, 'signed_in_at' => 1])];
         $t->assertSame($drop($known), $drop($unknown));
         $t->assertSame([[1, 'admin'], [2, 'editor']], array_map(static fn (array $row): array => [(int) $row['user_id'], $row['role']], $known['rows']));
         $t->assertSame(1, count($unknown['rows']));
