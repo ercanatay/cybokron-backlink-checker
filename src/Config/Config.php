@@ -24,8 +24,11 @@ final class Config
             'APP_FALLBACK_LOCALE' => 'en-US',
             'APP_TIMEZONE' => 'UTC',
             'APP_TRUST_PROXY_HEADERS' => 'false',
+            'TRUSTED_PROXIES' => '127.0.0.1,::1',
+            'APP_ALLOWED_HOSTS' => '',
             'DB_PATH' => 'data/app.sqlite',
             'SECURITY_FORCE_HTTPS' => 'false',
+            'SECURITY_HSTS_SECONDS' => '31536000',
             'SESSION_NAME' => 'backlink_pro_session',
             'API_TOKEN_TTL_DAYS' => '90',
             'SESSION_TTL_MINUTES' => '120',
@@ -100,6 +103,16 @@ final class Config
 
         $value = strtolower((string) $raw);
         return in_array($value, ['1', 'true', 'yes', 'on'], true);
+    }
+
+    /**
+     * Entries of a comma-separated value.
+     *
+     * @return array<int, string>
+     */
+    public function list(string $key): array
+    {
+        return array_values(array_filter(array_map('trim', explode(',', $this->string($key))), static fn (string $entry): bool => $entry !== ''));
     }
 
     private static function makeAbsolutePath(string $root, string $path): string

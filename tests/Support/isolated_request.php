@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Handles one web request with its own process, database and session.
  *
  * @param array<string, mixed> $options method, session, post, csrf, server, sql, query, env, errorTemplate, templates (replacements by file name)
- * @return array{status: int, body: string, session: array<string, mixed>, rows: array<int, array<string, mixed>>, log: string} rows holds the result of query after the request
+ * @return array{status: int, headers: array<string, string>, body: string, session: array<string, mixed>, rows: array<int, array<string, mixed>>, log: string} rows holds the result of query after the request
  */
 return static function (string $path, array $options = []): array {
     $root = dirname(__DIR__, 2);

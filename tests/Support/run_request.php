@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/../../bootstrap/autoload.php';
+require_once __DIR__ . '/record_headers.php';
 
 use BacklinkChecker\App;
 use BacklinkChecker\Http\Request;
@@ -15,6 +16,7 @@ use BacklinkChecker\Security\Csrf;
 
 $input = json_decode((string) stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
 
+$recordedHeaders = [];
 ob_start();
 $app = new App($input['root']);
 $_SESSION = $input['session'];
@@ -48,4 +50,4 @@ $app->run(new Request(
 $body = (string) ob_get_clean();
 $rows = isset($input['query']) ? $app->db()->fetchAll($input['query']) : [];
 
-echo json_encode(['status' => http_response_code(), 'body' => $body, 'session' => $_SESSION, 'rows' => $rows], JSON_THROW_ON_ERROR);
+echo json_encode(['status' => http_response_code(), 'headers' => $recordedHeaders, 'body' => $body, 'session' => $_SESSION, 'rows' => $rows], JSON_THROW_ON_ERROR);

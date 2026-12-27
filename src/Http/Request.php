@@ -47,6 +47,40 @@ final class Request
         return (string) ($this->server['HTTP_HOST'] ?? 'localhost');
     }
 
+    /**
+     * Name in the Host header, in lower case and without the port. The visitor chooses it, so it must be checked before it is used.
+     */
+    public function hostName(): string
+    {
+        return self::nameOf($this->host());
+    }
+
+    public static function nameOf(string $host): string
+    {
+        return rtrim(strtolower((string) preg_replace('/:\d*$/', '', trim($host))), '.');
+    }
+
+    public function isSecure(): bool
+    {
+        return self::isHttps($this->server);
+    }
+
+    /**
+     * @param array<string, mixed> $server
+     */
+    public static function isHttps(array $server): bool
+    {
+        return !in_array(strtolower((string) ($server['HTTPS'] ?? '')), ['', 'off'], true);
+    }
+
+    /**
+     * @param array<string, mixed> $server
+     */
+    public function withServer(array $server): self
+    {
+        return new self($server, $this->query, $this->post, $this->cookies, $this->rawBody);
+    }
+
     public function isJson(): bool
     {
         $contentType = strtolower((string) ($this->server['CONTENT_TYPE'] ?? ''));

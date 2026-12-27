@@ -12,7 +12,10 @@ final class SessionManager
     {
     }
 
-    public function start(): void
+    /**
+     * @param bool|null $isHttps How the visitor is connected; by default as PHP sees it, without a proxy
+     */
+    public function start(?bool $isHttps = null): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
             return;
@@ -28,7 +31,7 @@ final class SessionManager
             'lifetime' => $this->lifetime(),
             'path' => '/',
             'domain' => '',
-            'secure' => $this->config->bool('COOKIE_SECURE', false) || !in_array(strtolower((string) ($_SERVER['HTTPS'] ?? '')), ['', 'off'], true),
+            'secure' => $this->config->bool('COOKIE_SECURE', false) || ($isHttps ?? Request::isHttps($_SERVER)),
             'httponly' => true,
             'samesite' => $this->config->string('COOKIE_SAMESITE', 'Lax'),
         ]);

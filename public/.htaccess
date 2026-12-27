@@ -4,6 +4,11 @@ CGIPassAuth On
 # Keep the application's framing policy when the server config sets its own value
 <IfModule mod_headers.c>
     Header always set X-Frame-Options "DENY"
+
+    # Files that Apache sends itself. PHP sets this header for its own responses.
+    <FilesMatch "\.(css|js|woff2|txt)$">
+        Header set X-Content-Type-Options "nosniff"
+    </FilesMatch>
 </IfModule>
 
 <IfModule mod_rewrite.c>

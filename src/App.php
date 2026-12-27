@@ -21,6 +21,7 @@ use BacklinkChecker\Http\Response;
 use BacklinkChecker\Http\Router;
 use BacklinkChecker\Http\SecurityHeaders;
 use BacklinkChecker\Http\SessionManager;
+use BacklinkChecker\Http\TrustedProxies;
 use BacklinkChecker\I18n\LocaleDetector;
 use BacklinkChecker\I18n\Translator;
 use BacklinkChecker\Logging\JsonLogger;
@@ -55,6 +56,7 @@ final class App
     private Config $config;
     private Database $db;
     private JsonLogger $logger;
+    private TrustedProxies $proxies;
     private SessionManager $session;
     private Router $router;
     private Responder $responder;
@@ -85,7 +87,8 @@ final class App
         $migrator->migrate();
 
         $this->session = new SessionManager($this->config);
-        $this->session->start();
+        $this->proxies = new TrustedProxies($this->config);
+        $this->session->start(Request::isHttps($this->proxies->apply($_SERVER)));
         $this->rateLimiter = new RateLimiter($this->db);
 
         $passwordHasher = new PasswordHasher();
@@ -203,12 +206,13 @@ final class App
     public function run(?Request $request = null): void
     {
         $request = $request ?? Request::fromGlobals();
+        $request = $request->withServer($this->proxies->apply($request->server));
         $correlationId = $request->header('X-Correlation-Id') ?: \BacklinkChecker\Support\Uuid::v4();
 
         // Buffered output cannot send the headers early, and headers set first survive a fatal error in a handler.
         ob_start();
         try {
-            SecurityHeaders::send(['X-Correlation-Id' => $correlationId]);
+            SecurityHeaders::send($this->transportHeaders($request) + ['X-Correlation-Id' => $correlationId]);
             $this->handle($request, $correlationId);
         } finally {
             ob_end_flush();
@@ -217,10 +221,15 @@ final class App
 
     private function handle(Request $request, string $correlationId): void
     {
-        if ($this->config->bool('SECURITY_FORCE_HTTPS', false)
-            && ($request->server['HTTPS'] ?? 'off') !== 'on'
-            && php_sapi_name() !== 'cli-server') {
-            $this->responder->emit(Response::redirect('https://' . $request->host() . $request->path(), 301), $this->securityHeaders($correlationId));
+        $allowedHosts = $this->allowedHosts();
+        if ($allowedHosts !== [] && !in_array($request->hostName(), $allowedHosts, true)) {
+            $this->logger->warning('host_rejected', ['host' => $request->host(), 'correlation_id' => $correlationId]);
+            $this->responder->emit(Response::html('<h1>400 Bad Request</h1>', 400), $this->securityHeaders($correlationId));
+            return;
+        }
+
+        if ($this->config->bool('SECURITY_FORCE_HTTPS', false) && !$request->isSecure() && php_sapi_name() !== 'cli-server') {
+            $this->responder->emit(Response::redirect('https://' . $this->httpsAuthority($request) . $request->path(), 301), $this->securityHeaders($correlationId));
             return;
         }
 
@@ -427,6 +436,49 @@ final class App
     private function securityHeaders(string $correlationId): array
     {
         return SecurityHeaders::ALL + ['X-Correlation-Id' => $correlationId];
+    }
+
+    /**
+     * Tells the browser to use HTTPS only from now on. "localhost" is left out: the rule would hit every other project on it.
+     *
+     * @return array<string, string>
+     */
+    private function transportHeaders(Request $request): array
+    {
+        $isLocal = $request->hostName() === 'localhost' || str_ends_with($request->hostName(), '.localhost');
+        if (!$request->isSecure() || $isLocal) {
+            return [];
+        }
+
+        return ['Strict-Transport-Security' => 'max-age=' . max(0, $this->config->int('SECURITY_HSTS_SECONDS', 31536000))];
+    }
+
+    /**
+     * Names in APP_ALLOWED_HOSTS and the one of APP_URL. Empty if APP_ALLOWED_HOSTS is not set, then every name is accepted.
+     *
+     * @return array<int, string>
+     */
+    private function allowedHosts(): array
+    {
+        $hosts = $this->config->list('APP_ALLOWED_HOSTS');
+
+        return $hosts === [] ? [] : array_map(Request::nameOf(...), [...$hosts, (string) parse_url($this->config->string('APP_URL'), PHP_URL_HOST)]);
+    }
+
+    /**
+     * Host for the redirect to HTTPS. It comes from the configuration; the Host header may be forged and end up in a shared cache.
+     */
+    private function httpsAuthority(Request $request): string
+    {
+        if (in_array($request->hostName(), $this->allowedHosts(), true)) {
+            return $request->hostName();
+        }
+
+        $url = parse_url($this->config->string('APP_URL')) ?: [];
+        // The port of an http address does not speak HTTPS.
+        $port = isset($url['port']) && strtolower($url['scheme'] ?? '') === 'https' ? ':' . $url['port'] : '';
+
+        return ($url['host'] ?? 'localhost') . $port;
     }
 
     /**
