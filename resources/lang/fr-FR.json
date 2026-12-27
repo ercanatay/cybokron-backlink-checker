@@ -122,7 +122,7 @@
     "schedule.empty": "Aucune planification pour le moment.",
     "schedule.empty_help": "Ajoutez-en une pour relancer un scan automatiquement.",
     "settings.locale": "Langue",
-    "settings.telemetry": "Télémétrie opt-in",
+    "settings.telemetry": "Autoriser la télémétrie",
     "settings.retention_days": "Jours de rétention",
     "settings.save": "Enregistrer",
     "settings.saved": "Paramètres mis à jour.",
