@@ -226,10 +226,12 @@ fieldset[disabled] label{color:var(--muted)}
   .results tbody tr:first-child td.lead a::after{top:-4px;transform:none}
 }
 
-/* The icon keeps its place after the last word and never wraps alone. */
+/* The icon keeps its place after the last word and never wraps alone. It is part of the line, not absolute: browsers
+   disagree about the place of an absolute element in right-to-left text. The negative margin gives its width back. */
 .results td.lead a{display:inline;padding-inline-end:22px;white-space:nowrap}
 .results td.lead .break{white-space:normal}
-.results td.lead svg.i{position:absolute;margin-block-start:.22em;margin-inline-start:6px}
+.results td.lead svg.i{vertical-align:-4.08px;margin-inline:6px -22px}
+@media (max-width:719.98px){.results td.lead svg.i{vertical-align:-1.53px}}
 /* Facts, trend, filters */
 .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}
 .facts>div{display:grid;gap:4px;align-content:start;min-width:0}

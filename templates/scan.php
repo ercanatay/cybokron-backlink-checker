@@ -168,7 +168,7 @@ $columns = [
           <tbody>
             <?php foreach ($results as $row): ?>
               <tr>
-                <td class="full lead" data-label="<?= $e($t('result.url')) ?>"><a href="<?= $e($row['source_url']) ?>" target="_blank" rel="noopener noreferrer"><span class="break" dir="ltr"><?= $format->breakable($row['source_domain'] ?: $row['source_url']) ?></span><?= $partial('icon', ['name' => 'external']) ?><span class="sr"> <?= $e($t('a11y.new_tab')) ?></span></a></td>
+                <td class="full lead" data-label="<?= $e($t('result.url')) ?>"><a href="<?= $e($row['source_url']) ?>" target="_blank" rel="noopener noreferrer"><span class="break" dir="ltr"><?= $format->breakable($row['source_domain'] ?: $row['source_url']) ?></span>&NoBreak;<?= $partial('icon', ['name' => 'external']) ?><span class="sr"> <?= $e($t('a11y.new_tab')) ?></span></a></td>
                 <td class="full" data-label="<?= $e($t('result.final_url')) ?>"><?php if ($isSet($row['final_url'])): ?><span class="mono break" dir="ltr"><?= $format->breakable($row['final_url']) ?></span><?php else: ?><?= $notAvailable ?><?php endif; ?></td>
                 <?php $httpStatus = (int) $row['http_status']; // 0 means that no response arrived ?>
                 <td data-label="<?= $e($t('result.http_status')) ?>"><?php if ($httpStatus >= 400): ?><strong class="bad"><?= $httpStatus ?></strong><?php else: ?><?= $httpStatus ?: $notAvailable ?><?php endif; ?></td>

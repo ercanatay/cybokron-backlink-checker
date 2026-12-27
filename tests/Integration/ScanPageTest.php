@@ -252,6 +252,17 @@ return static function (TestRunner $t): void {
         $check($request('/scans/5', ['session' => $user('tr-TR'), 'sql' => $sql]), ['Tamamlandı</span>', 'data-label="Page Authority">58,4</td>'], ['Newest', 'Completed']);
     });
 
+    $t->test('the link icon is part of the line in every browser', static function () use ($t, $request, $user, $project, $scan, $result): void {
+        // Firefox and WebKit put an absolute icon on top of the text in right-to-left pages. The word joiner keeps it on the line in WebKit.
+        $css = (string) file_get_contents(dirname(__DIR__, 2) . '/public/assets/bc.css');
+        preg_match_all('/\.results td\.lead svg\.i\{([^}]*)\}/', $css, $rules);
+        $t->assertTrue($rules[1] !== [] && !str_contains(implode(';', $rules[1]), 'position'), implode(' | ', $rules[1]));
+        $t->assertTrue(str_contains($rules[1][0], 'margin-inline:6px -22px') && str_contains($css, '.results td.lead a{display:inline;padding-inline-end:22px;'));
+
+        $page = $request('/scans/5', ['session' => $user('ar-SA'), 'sql' => [...$project('viewer'), $scan(5, 'completed', 1, 1), ...$result(5, 'one.example')]]);
+        $t->assertSame(1, preg_match('~<span class="break" dir="ltr">[^\n]*</span>&NoBreak;<svg class="i flip"~', $page['body']));
+    });
+
     $t->test('scan pages stay closed to other users', static function () use ($t, $request, $user, $project, $scan): void {
         $closed = [$project()[0], $scan(5, 'running', 4, 0)];
         foreach ([['/scans/5', 'GET'], ['/scans/5/export?format=csv', 'GET'], ['/scans/5/cancel', 'POST']] as [$path, $method]) {
