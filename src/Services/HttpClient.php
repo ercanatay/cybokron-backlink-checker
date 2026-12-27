@@ -9,16 +9,24 @@ use BacklinkChecker\Security\SsrfGuard;
 
 final class HttpClient
 {
-    /** @var callable(array<int, mixed>): array{raw: string|false, error: string, status: int, header_size: int} */
+    /** Enough for metrics and webhook answers; longer ones are cut off. */
+    private const MAX_POST_RESPONSE_BYTES = 1_048_576;
+
+    /** @var callable(array<int, mixed>, int): array{raw: string|false, error: string, status: int, header_size: int, primary_ip?: string, too_large?: bool} */
     private $transport;
 
+    /** @var (callable(string): array<int, string>)|null */
+    private $resolver;
+
     /**
-     * @param (callable(array<int, mixed>): array{raw: string|false, error: string, status: int, header_size: int})|null $transport
-     *        Receives the cURL options; defaults to a real cURL request.
+     * @param (callable(array<int, mixed>, int): array{raw: string|false, error: string, status: int, header_size: int, primary_ip?: string, too_large?: bool})|null $transport
+     *        Receives the cURL options and the size limit; defaults to a real cURL request.
+     * @param (callable(string): array<int, string>)|null $resolver Returns the addresses of a host name; defaults to DNS.
      */
-    public function __construct(private readonly Config $config, ?callable $transport = null)
+    public function __construct(private readonly Config $config, ?callable $transport = null, ?callable $resolver = null)
     {
-        $this->transport = $transport ?? fn(array $options): array => $this->executeCurl($options);
+        $this->transport = $transport ?? new CurlTransport();
+        $this->resolver = $resolver;
     }
 
     /**
@@ -75,18 +83,6 @@ final class HttpClient
      */
     public function postJson(string $url, array $payload, array $headers = []): array
     {
-        try {
-            SsrfGuard::assertExternalUrl($url);
-        } catch (\InvalidArgumentException $e) {
-            return [
-                'ok' => false,
-                'status' => 0,
-                'headers' => [],
-                'body' => '',
-                'error' => 'SSRF: ' . $e->getMessage(),
-            ];
-        }
-
         $body = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
         $headerLines = [
             'Content-Type: application/json',
@@ -97,26 +93,18 @@ final class HttpClient
             $headerLines[] = $key . ': ' . $value;
         }
 
-        $result = ($this->transport)([
-            CURLOPT_URL => $url,
-            CURLOPT_RETURNTRANSFER => true,
+        $result = $this->send($url, [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => $body,
             CURLOPT_HTTPHEADER => $headerLines,
-            CURLOPT_TIMEOUT => $this->config->int('SCAN_TIMEOUT_SECONDS', 20),
-            CURLOPT_CONNECTTIMEOUT => $this->config->int('SCAN_CONNECT_TIMEOUT_SECONDS', 10),
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HEADER => true,
-        ]);
+        ], self::MAX_POST_RESPONSE_BYTES);
 
         $raw = $result['raw'];
-        $error = $result['error'];
         $status = $result['status'];
         $headerSize = $result['header_size'];
 
         if ($raw === false) {
-            return ['ok' => false, 'status' => $status, 'headers' => [], 'body' => '', 'error' => $error ?: 'Unknown cURL error'];
+            return ['ok' => false, 'status' => $status, 'headers' => [], 'body' => '', 'error' => $result['error'] ?: 'Unknown cURL error'];
         }
 
         $headerBlock = substr($raw, 0, $headerSize);
@@ -136,42 +124,22 @@ final class HttpClient
      */
     private function singleGet(string $url): array
     {
-        try {
-            SsrfGuard::assertExternalUrl($url);
-        } catch (\InvalidArgumentException $e) {
-            return [
-                'ok' => false,
-                'status' => 0,
-                'headers' => [],
-                'body' => '',
-                'error' => 'SSRF: ' . $e->getMessage(),
-            ];
-        }
-
-        $result = ($this->transport)([
-            CURLOPT_URL => $url,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_TIMEOUT => $this->config->int('SCAN_TIMEOUT_SECONDS', 20),
-            CURLOPT_CONNECTTIMEOUT => $this->config->int('SCAN_CONNECT_TIMEOUT_SECONDS', 10),
+        $maxBytes = max(1, $this->config->int('SCAN_MAX_RESPONSE_BYTES', 5_242_880));
+        $result = $this->send($url, [
             CURLOPT_USERAGENT => $this->config->string('SCAN_USER_AGENT', 'CybokronBacklinkCheckerBot/2.0'),
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HEADER => true,
-        ]);
+        ], $maxBytes);
 
         $raw = $result['raw'];
-        $error = $result['error'];
         $status = $result['status'];
         $headerSize = $result['header_size'];
 
-        if ($raw === false) {
+        if ($raw === false || !empty($result['too_large'])) {
             return [
                 'ok' => false,
                 'status' => $status,
                 'headers' => [],
                 'body' => '',
-                'error' => $error ?: 'Unknown cURL error',
+                'error' => $raw === false ? ($result['error'] ?: 'Unknown cURL error') : 'Response is larger than ' . $maxBytes . ' bytes',
             ];
         }
 
@@ -188,24 +156,61 @@ final class HttpClient
     }
 
     /**
+     * The only way out: checks the target, then connects to exactly the addresses that were checked.
+     *
      * @param array<int, mixed> $options
-     * @return array{raw: string|false, error: string, status: int, header_size: int}
+     * @return array{raw: string|false, error: string, status: int, header_size: int, primary_ip?: string, too_large?: bool}
      */
-    private function executeCurl(array $options): array
+    private function send(string $url, array $options, int $maxBytes): array
     {
-        $ch = curl_init();
-        curl_setopt_array($ch, $options);
+        try {
+            $target = SsrfGuard::resolve($url, $this->resolver, $this->allowedPorts());
+        } catch (\InvalidArgumentException $e) {
+            return ['raw' => false, 'error' => 'SSRF: ' . $e->getMessage(), 'status' => 0, 'header_size' => 0];
+        }
 
-        $raw = curl_exec($ch);
-        $result = [
-            'raw' => is_string($raw) ? $raw : false,
-            'error' => curl_error($ch),
-            'status' => (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE),
-            'header_size' => (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE),
+        $addresses = array_map(inet_pton(...), $target['ips']);
+        $isChecked = static fn (string $ip): bool => in_array(@inet_pton($ip), $addresses, true);
+
+        $options += [
+            CURLOPT_URL => $url,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            // A proxy from the environment would resolve the name again.
+            CURLOPT_PROXY => '',
+            CURLOPT_TIMEOUT => max(1, $this->config->int('SCAN_TIMEOUT_SECONDS', 20)),
+            CURLOPT_CONNECTTIMEOUT => max(1, $this->config->int('SCAN_CONNECT_TIMEOUT_SECONDS', 10)),
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_HEADER => true,
         ];
-        curl_close($ch);
+        if (!in_array(trim($target['host'], '[]'), $target['ips'], true)) {
+            $pinned = $target['port'] . ':' . implode(',', array_map(static fn (string $ip): string => str_contains($ip, ':') ? '[' . $ip . ']' : $ip, $target['ips']));
+            // "*" also covers a host that cURL would read differently than parse_url().
+            $options[CURLOPT_RESOLVE] = [$target['host'] . ':' . $pinned, '*:' . $pinned];
+        }
+        if (defined('CURLOPT_PREREQFUNCTION')) {
+            // PHP 8.4+: runs after the connection is open and before the request is sent.
+            $options[CURLOPT_PREREQFUNCTION] = static fn (\CurlHandle $ch, string $ip): int => $isChecked($ip) ? CURL_PREREQFUNC_OK : CURL_PREREQFUNC_ABORT;
+        }
+
+        $result = ($this->transport)($options, $maxBytes);
+        if (($result['primary_ip'] ?? '') !== '' && !$isChecked($result['primary_ip'])) {
+            return ['raw' => false, 'error' => 'SSRF: connected to an unchecked address', 'status' => 0, 'header_size' => 0];
+        }
 
         return $result;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function allowedPorts(): array
+    {
+        $ports = array_filter(array_map('intval', explode(',', $this->config->string('OUTBOUND_ALLOWED_PORTS'))));
+
+        return $ports === [] ? SsrfGuard::DEFAULT_PORTS : array_values($ports);
     }
 
     /**

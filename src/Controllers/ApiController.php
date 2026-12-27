@@ -257,7 +257,11 @@ final class ApiController
             'scan' => ['id' => 0, 'project_id' => 0, 'status' => 'test'],
         ]);
 
-        return Response::json($result, $result['success'] ? 200 : 502);
+        // The answer of the target stays on the server; it could come from a service the caller cannot reach.
+        return Response::json(
+            ['success' => $result['success'], 'status_code' => $result['status_code']],
+            $result['success'] ? 200 : 502
+        );
     }
 
     /**

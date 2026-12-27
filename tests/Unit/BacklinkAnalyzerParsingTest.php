@@ -18,7 +18,7 @@ return static function (TestRunner $t): void {
 
     $analyze = static function (array $responses, ?FakeTransport &$transport = null, string $path = '/post') use ($base): array {
         $transport = new FakeTransport($responses);
-        $analyzer = new BacklinkAnalyzerService(new HttpClient(new Config([]), $transport), new UrlNormalizer(), new LinkClassifier());
+        $analyzer = new BacklinkAnalyzerService(new HttpClient(new Config(['OUTBOUND_ALLOWED_PORTS' => '80,443,8443']), $transport), new UrlNormalizer(), new LinkClassifier());
 
         return $analyzer->analyze($base . $path, 'example.com');
     };
@@ -111,5 +111,24 @@ return static function (TestRunner $t): void {
         $t->assertSame('fetch_error', $blocked['fetch_status']);
         $t->assertTrue(str_contains($blocked['error_message'], 'internal networks'), 'redirect to loopback must be blocked');
         $t->assertSame(1, count($transport->requests));
+    });
+
+    $t->test('files that are not pages are not parsed', static function () use ($t, $analyze, $page): void {
+        $link = $page('<a href="https://example.com/">x</a>');
+        foreach (['application/pdf', 'image/png; q=1', 'Application/Octet-Stream'] as $type) {
+            $result = $analyze([$link + ['headers' => ['Content-Type: ' . $type]]]);
+            $t->assertSame(['parse_error', false], [$result['fetch_status'], $result['backlink_found']], $type);
+        }
+        foreach (['text/html; charset=utf-8', 'application/xhtml+xml', 'text/plain', ''] as $type) {
+            $result = $analyze([$link + ['headers' => ['Content-Type: ' . $type]]]);
+            $t->assertSame(['ok', true], [$result['fetch_status'], $result['backlink_found']], $type);
+        }
+    });
+
+    $t->test('one page cannot store an unlimited number of links or long anchors', static function () use ($t, $analyze, $page): void {
+        $result = $analyze([$page(str_repeat('<a rel="nofollow" href="https://example.com/">n</a>', 1500) . '<a href="https://example.com/">' . str_repeat('ğ', 5000) . '</a>', '<meta charset="utf-8">')]);
+        $t->assertSame(1000, count($result['links']));
+        $t->assertSame(LinkType::DOFOLLOW, $result['best_link_type'], 'later links still count for the best type');
+        $t->assertSame(str_repeat('ğ', 1000), $result['anchor_text']);
     });
 };

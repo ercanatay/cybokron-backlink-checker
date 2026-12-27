@@ -41,6 +41,8 @@ final class Config
             'SCAN_CONNECT_TIMEOUT_SECONDS' => '10',
             'SCAN_MAX_REDIRECTS' => '5',
             'SCAN_MAX_CONCURRENCY' => '5',
+            'SCAN_MAX_RESPONSE_BYTES' => '5242880',
+            'OUTBOUND_ALLOWED_PORTS' => '80,443',
             'SCAN_USER_AGENT' => 'CybokronBacklinkCheckerBot/2.0',
             'QUEUE_BATCH_SIZE' => '5',
             'QUEUE_SLEEP_SECONDS' => '2',

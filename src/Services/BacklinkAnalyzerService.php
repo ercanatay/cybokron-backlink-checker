@@ -12,6 +12,9 @@ use DOMXPath;
 
 final class BacklinkAnalyzerService
 {
+    private const MAX_LINKS_PER_PAGE = 1000;
+    private const MAX_ANCHOR_LENGTH = 1000;
+
     public function __construct(
         private readonly HttpClient $http,
         private readonly UrlNormalizer $normalizer,
@@ -56,6 +59,13 @@ final class BacklinkAnalyzerService
         if (trim($html) === '') {
             $result['fetch_status'] = 'empty_body';
             $result['error_message'] = 'Fetched content is empty';
+            return $result;
+        }
+
+        $type = strtolower(trim(explode(';', (string) ($headers['content-type'] ?? ''))[0]));
+        if ($type !== '' && !str_starts_with($type, 'text/') && !in_array($type, ['application/xhtml+xml', 'application/xml'], true)) {
+            $result['fetch_status'] = 'parse_error';
+            $result['error_message'] = 'Not an HTML page: ' . substr($type, 0, 100);
             return $result;
         }
 
@@ -115,18 +125,20 @@ final class BacklinkAnalyzerService
 
             $rel = (string) $anchor->getAttribute('rel');
             $linkType = $this->linkClassifier->classify($rel);
-            $anchorText = trim((string) $anchor->textContent);
 
             if ($isTarget) {
+                $anchorText = $this->clip(trim((string) $anchor->textContent));
                 $result['backlink_found'] = true;
-                $result['links'][] = [
-                    'href' => $href,
-                    'resolved_url' => $resolved,
-                    'rel' => $rel,
-                    'link_type' => $linkType,
-                    'anchor_text' => $anchorText,
-                    'is_target' => true,
-                ];
+                if (count($result['links']) < self::MAX_LINKS_PER_PAGE) {
+                    $result['links'][] = [
+                        'href' => $href,
+                        'resolved_url' => $resolved,
+                        'rel' => $rel,
+                        'link_type' => $linkType,
+                        'anchor_text' => $anchorText,
+                        'is_target' => true,
+                    ];
+                }
 
                 $weight = $this->linkClassifier->weight($linkType);
                 if ($weight > $bestWeight) {
@@ -152,6 +164,11 @@ final class BacklinkAnalyzerService
         $directives = (string) preg_replace('/max-image-preview\s*:\s*\w+/i', '', $directives);
 
         return preg_match('/\b(?:noindex|none)\b/i', $directives) === 1;
+    }
+
+    private function clip(string $text): string
+    {
+        return preg_match('/^.{0,' . self::MAX_ANCHOR_LENGTH . '}/us', $text, $match) === 1 ? $match[0] : substr($text, 0, self::MAX_ANCHOR_LENGTH);
     }
 
     private function extractHost(string $url): string
