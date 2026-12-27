@@ -6,6 +6,7 @@ use BacklinkChecker\Config\Config;
 use BacklinkChecker\Controllers\ApiController;
 use BacklinkChecker\Database\Database;
 use BacklinkChecker\Database\Migrator;
+use BacklinkChecker\Domain\Url\UrlNormalizer;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Logging\JsonLogger;
 use BacklinkChecker\Security\PasswordHasher;
@@ -14,6 +15,7 @@ use BacklinkChecker\Services\AuditService;
 use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\CurlTransport;
 use BacklinkChecker\Services\HttpClient;
+use BacklinkChecker\Services\ProjectService;
 use BacklinkChecker\Services\TokenAuthService;
 use BacklinkChecker\Services\WebhookService;
 use BacklinkChecker\Tests\Support\FakeTransport;
@@ -143,6 +145,7 @@ return static function (TestRunner $t): void {
             $args[] = match ($type = $parameter->getType()->getName()) {
                 TokenService::class => $tokens,
                 AuditService::class => new AuditService($db),
+                ProjectService::class => new ProjectService($db, new UrlNormalizer()),
                 TokenAuthService::class => new TokenAuthService($tokens, $auth),
                 WebhookService::class => new WebhookService(new HttpClient($config, $transport), $db, $config),
                 Database::class => $db,

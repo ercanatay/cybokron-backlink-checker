@@ -26,6 +26,7 @@ return static function (TestRunner $t): void {
         'api scan' => ['/api/v1/scans', ['project_id' => 7, 'urls' => $targets], [403, 403, 202, 202]],
         'api schedule' => ['/api/v1/schedules', ['project_id' => 7, 'targets' => $targets], [403, 403, 201, 201]],
         'api member removal' => ['/api/v1/projects/7/members/remove', ['email' => 'nobody@example.com'], [403, 403, 403, 422]],
+        'api webhook test' => ['/api/v1/webhooks/test', ['project_id' => 7, 'url' => 'http://127.0.0.1/'], [403, 403, 502, 502]],
         'api cancel' => ['/api/v1/scans/5/cancel', [], [403, 403, 200, 200]],
     ];
     $changes = "SELECT (SELECT COUNT(*) FROM scans) + (SELECT COUNT(*) FROM schedules) + (SELECT COUNT(*) FROM notifications) + (SELECT COUNT(*) FROM jobs) + (SELECT COUNT(*) FROM scans WHERE status = 'cancelled') AS total";
@@ -46,6 +47,18 @@ return static function (TestRunner $t): void {
                     }
                 }
             }
+        }
+    });
+
+    $t->test('a webhook test without a project needs one that can be edited', static function () use ($t, $request, $sql): void {
+        $status = static fn (array $rows, array $post = []): int => $request('/api/v1/webhooks/test', ['method' => 'POST', 'post' => $post + ['url' => 'http://127.0.0.1/'], 'sql' => $rows, 'server' => ['HTTP_AUTHORIZATION' => 'Bearer bct_test']])['status'];
+        $t->assertSame(403, $status($sql('viewer')));
+        $t->assertSame(502, $status($sql('editor')), 'allowed; the target is blocked');
+        $t->assertSame(502, $status($sql('outsider')), 'admin of another project');
+        $t->assertSame(403, $status([...$sql('outsider'), 'DELETE FROM project_members']), 'no project at all');
+        $t->assertSame(502, $status(array_slice($sql('viewer'), 1)), 'global administrator');
+        foreach (['0', '', 'x', '99'] as $projectId) {
+            $t->assertSame(403, $status($sql('editor'), ['project_id' => $projectId]), 'project ' . $projectId);
         }
     });
 

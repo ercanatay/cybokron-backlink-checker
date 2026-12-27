@@ -10,6 +10,7 @@
  * @var array{retention_days: int, telemetry_enabled: bool} $settingsForm
  * @var array{config: array<string, mixed>, state: array<string, mixed>}|null $updater Null unless the user is an administrator
  * @var bool $isAdmin Global administrator
+ * @var bool $canCreateProjects
  */
 $invalid = static fn (string $field): string => $errorField === $field ? ' aria-invalid="true"' : '';
 ?>
@@ -53,7 +54,7 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
     <div class="pad">
       <div class="panel-h"><h2><?= $e($t('nav.projects')) ?></h2></div>
       <?php if ($projects === []): ?>
-        <div class="empty"><p><?= $e($t('project.no_projects')) ?></p><p class="muted"><?= $e($t('project.empty_help')) ?></p></div>
+        <div class="empty"><p><?= $e($t('project.no_projects')) ?></p><p class="muted"><?= $e($t($canCreateProjects ? 'project.empty_help' : 'project.empty_viewer_help')) ?></p></div>
       <?php else: ?>
         <table class="tbl stack projects">
           <caption class="sr"><?= $e($t('nav.projects')) ?></caption>
@@ -85,7 +86,8 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
       <?php endif; ?>
       <form method="post" action="/projects">
         <input type="hidden" name="_csrf" value="<?= $e($csrfToken) ?>">
-        <fieldset>
+        <fieldset<?= $canCreateProjects ? '' : ' disabled' ?>>
+          <?= $canCreateProjects ? '' : $partial('flash', ['type' => 'warn', 'icon' => 'lock', 'role' => 'note', 'message' => $t('project.create_locked')]) ?>
           <div class="f">
             <label for="project-name"><?= $e($t('project.name')) ?></label>
             <input id="project-name" type="text" name="name" value="<?= $e($projectForm['name']) ?>" required dir="auto"<?= $invalid('name') ?>>

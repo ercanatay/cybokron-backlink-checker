@@ -120,6 +120,10 @@ final class ApiController
     public function createProject(Request $request): Response
     {
         $user = $this->requireTokenUser($request, ['projects:write']);
+        if (!Authz::canCreateProjects($user)) {
+            return $this->error('forbidden', 'Your role cannot create projects', 403);
+        }
+
         $input = $request->input();
         $name = $input->string('name');
         $rootDomain = $input->string('root_domain');
@@ -315,6 +319,16 @@ final class ApiController
         $user = $this->requireTokenUser($request, ['webhooks:test']);
         $input = $request->input();
 
+        // The server sends a request for the caller, which is a write like a scan. Without a project, one that can be edited is enough.
+        $projectId = $input->int('project_id');
+        $isEditor = static fn (?array $project): bool => $project !== null && Authz::canEditProject($project, $user);
+        $isAllowed = $input->has('project_id')
+            ? $isEditor($this->projects->findForUser($projectId, (int) $user['id']))
+            : Authz::isAdmin($user) || array_filter($this->projects->listForUser((int) $user['id']), $isEditor) !== [];
+        if (!$isAllowed) {
+            return $this->error('forbidden', 'Your project role is read-only', 403);
+        }
+
         $notification = [
             'id' => 0,
             'destination' => $input->string('url'),
@@ -328,13 +342,13 @@ final class ApiController
         $result = $this->webhooks->deliver($notification, [
             'event' => 'webhook.test',
             'timestamp' => gmdate('c'),
-            'scan' => ['id' => 0, 'project_id' => 0, 'status' => 'test'],
+            'scan' => ['id' => 0, 'project_id' => $projectId, 'status' => 'test'],
         ]);
 
         $this->audit($user, 'webhook.test', 'webhook', null, [
             'destination' => ViewFormatter::maskDestination($notification['destination']),
             'status_code' => $result['status_code'],
-        ]);
+        ] + ($projectId > 0 ? ['project_id' => $projectId] : []));
 
         // The answer of the target stays on the server; it could come from a service the caller cannot reach.
         return Response::json(

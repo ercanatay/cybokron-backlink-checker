@@ -52,7 +52,7 @@ return static function (TestRunner $t): void {
             'href="/scans/6"',
         ]);
 
-        $response = $request('/projects', ['method' => 'POST', 'session' => $user([]), 'post' => ['name' => '', 'root_domain' => 'new.example'], 'sql' => $data]);
+        $response = $request('/projects', ['method' => 'POST', 'session' => $user(['editor']), 'post' => ['name' => '', 'root_domain' => 'new.example'], 'sql' => $data]);
         $t->assertSame(422, $response['status']);
         $contains($response, [
             'Project name is required',
@@ -61,6 +61,25 @@ return static function (TestRunner $t): void {
             'name="retention_days" value="45" readonly',
             'name="telemetry" value="1" checked disabled>',
         ], ['id="updater"']);
+    });
+
+    $t->test('only editors and administrators create projects', static function () use ($t, $request, $contains, $user): void {
+        $locked = 'Only an editor or administrator can create projects.';
+        $post = ['name' => 'P', 'root_domain' => 'example.com'];
+        $token = "INSERT INTO api_tokens(user_id, name, token_hash, scopes, created_at) VALUES (1, 'T', '" . hash('sha256', 'bct_test') . "', '[\"*\"]', '2026-01-01')";
+        foreach (['admin' => true, 'editor' => true, 'viewer' => false, '' => false] as $role => $isAllowed) {
+            $roles = array_filter([$role]);
+            $grant = ['DELETE FROM user_roles', $token, "INSERT INTO user_roles(user_id, role_id, created_at) SELECT 1, id, '2026-01-01' FROM roles WHERE name = '{$role}'"];
+            $count = ['sql' => $grant, 'query' => 'SELECT COUNT(*) AS c FROM projects'];
+
+            $web = $request('/projects', ['method' => 'POST', 'session' => $user($roles), 'post' => $post] + $count);
+            $api = $request('/api/v1/projects', ['method' => 'POST', 'post' => $post, 'server' => ['HTTP_AUTHORIZATION' => 'Bearer bct_test']] + $count);
+            $t->assertSame($isAllowed ? [302, 1, 201, 1] : [403, 0, 403, 0], [$web['status'], (int) $web['rows'][0]['c'], $api['status'], (int) $api['rows'][0]['c']], 'role ' . $role);
+
+            $page = $request('/dashboard', ['session' => $user($roles), 'sql' => $grant]);
+            $contains($page, $isAllowed ? ['Create your first project'] : [$locked, 'Ask a project admin to add you as a member.'], $isAllowed ? [$locked] : ['Create your first project']);
+            $t->assertSame(!$isAllowed, preg_match('~action="/projects">\s*<input[^>]*>\s*<fieldset disabled>~', $page['body']) === 1);
+        }
     });
 
     $t->test('only an administrator sees the updater and can edit global settings', static function () use ($t, $request, $contains, $user, $data): void {
@@ -123,12 +142,12 @@ return static function (TestRunner $t): void {
 
     $t->test('empty dashboard explains the next step', static function () use ($request, $contains, $user, $data): void {
         $contains(
-            $request('/dashboard', ['session' => $user([])]),
+            $request('/dashboard', ['session' => $user(['editor'])]),
             ['No projects found.', 'Create your first project', 'No scans yet.'],
             ['The last 10 scans', '<table']
         );
         $contains(
-            $request('/dashboard', ['session' => $user([]), 'sql' => [$data[0], $data[1]]]),
+            $request('/dashboard', ['session' => $user(['editor']), 'sql' => [$data[0], $data[1]]]),
             ['The last 10 scans', 'No scans yet.', 'Open a project to queue its first scan.']
         );
     });

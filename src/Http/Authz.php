@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace BacklinkChecker\Http;
 
 /**
- * What a user may do in a project they are a member of. The web pages and the API ask the same questions here.
+ * What a user may do, in the workspace and in a project they are a member of. The web pages and the API ask the same questions here.
  */
 final class Authz
 {
@@ -17,6 +17,16 @@ final class Authz
         $roles = $user['roles'] ?? [];
 
         return is_array($roles) && in_array('admin', $roles, true);
+    }
+
+    /**
+     * Viewers only read, and so does an account without a role.
+     *
+     * @param array<string, mixed> $user
+     */
+    public static function canCreateProjects(array $user): bool
+    {
+        return array_intersect(['admin', 'editor'], (array) ($user['roles'] ?? [])) !== [];
     }
 
     /**

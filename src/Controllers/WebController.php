@@ -112,6 +112,10 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+        if (!Authz::canCreateProjects($user)) {
+            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
+        }
+
         $input = $request->input();
 
         try {
@@ -679,6 +683,7 @@ final class WebController
                 'retention_days' => $this->retention->days(),
             ],
             'isAdmin' => $isAdmin,
+            'canCreateProjects' => Authz::canCreateProjects($user),
             'updater' => $isAdmin ? ['config' => $this->updater->config(), 'state' => $this->updater->state()] : null,
         ]);
         unset($_SESSION['new_token']);
