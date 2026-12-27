@@ -1,161 +1,144 @@
-<!doctype html>
-<html lang="<?= htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') ?>" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title><?= htmlspecialchars($t('dashboard.title'), ENT_QUOTES, 'UTF-8') ?></title>
-  <style>
-    :root { --bg:#f8fafc; --panel:#fff; --text:#111827; --muted:#4b5563; --accent:#0f766e; --danger:#b91c1c; --ok:#166534; --border:#d1d5db; }
-    * { box-sizing:border-box; }
-    body { margin:0; font-family:"IBM Plex Sans","Segoe UI",sans-serif; background:linear-gradient(150deg,#ecfeff 0%,#f8fafc 40%,#eff6ff 100%); color:var(--text); }
-    .skip-link { position:absolute; left:-9999px; top:0; background:#111827; color:#fff; padding:8px; }
-    .skip-link:focus { left:12px; top:12px; }
-    header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; padding:18px 24px; border-bottom:1px solid var(--border); background:#fff; }
-    h1 { margin:0; font-size:1.25rem; }
-    .container { max-width:1200px; margin:0 auto; padding:22px; display:grid; gap:18px; }
-    .grid { display:grid; grid-template-columns:1.2fr .8fr; gap:18px; }
-    .panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:16px; }
-    .flash { padding:10px 12px; border-radius:10px; margin-bottom:12px; }
-    .flash.success { background:#dcfce7; color:var(--ok); }
-    .flash.error { background:#fee2e2; color:var(--danger); }
-    table { width:100%; border-collapse:collapse; }
-    th, td { border-bottom:1px solid #e5e7eb; text-align:left; padding:10px; vertical-align:top; }
-    input, textarea, select, button { width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--border); font:inherit; }
-    textarea { min-height:110px; }
-    button { cursor:pointer; background:var(--accent); color:#fff; border:none; font-weight:600; }
-    input:focus, select:focus, button:focus { outline:3px solid rgba(15,118,110,.6); outline-offset:1px; }
-    .nav { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-    .nav a, .nav button { text-decoration:none; background:#fff; border:1px solid var(--border); padding:8px 10px; border-radius:10px; color:#111827; width:auto; }
-    .pill { display:inline-block; padding:4px 8px; border-radius:999px; background:#eef2ff; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .inline { display:inline; width:auto; }
-    .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-    @media (max-width: 920px) { .grid { grid-template-columns:1fr; } }
-  </style>
-</head>
-<body>
 <?php
-$settingsForm = is_array($settingsForm ?? null) ? $settingsForm : ['retention_days' => 90, 'telemetry_enabled' => false];
-$updaterConfig = is_array($updaterConfig ?? null) ? $updaterConfig : ['enabled' => true, 'interval_minutes' => 60];
-$updaterState = is_array($updaterState ?? null) ? $updaterState : [
-  'current_version' => '',
-  'current_commit' => '',
-  'current_branch' => '',
-  'latest_version' => '',
-  'latest_url' => '',
-  'update_available' => false,
-  'last_checked_at' => '',
-  'last_check_status' => '',
-  'last_check_error' => null,
-  'last_apply_at' => '',
-  'last_apply_status' => '',
-  'last_apply_error' => null,
-  'rollback_performed' => false,
-  'restart_required' => false,
-];
-$roles = $user['roles'] ?? [];
-$isAdmin = is_array($roles) && in_array('admin', $roles, true);
+/**
+ * @var array<int, array<string, mixed>> $projects
+ * @var array<int, array<string, mixed>> $latestScans Scans of the first project
+ * @var array{type: string, message: string}|null $flash
+ * @var string|null $newToken Plain API token, only on the first page after its creation
+ * @var string|null $error Problem with the submitted project
+ * @var string|null $errorField Name of the project field that has the problem
+ * @var array{name: string, root_domain: string, description: string} $projectForm
+ * @var array{retention_days: int, telemetry_enabled: bool} $settingsForm
+ * @var array{config: array<string, mixed>, state: array<string, mixed>}|null $updater Null unless the user is an administrator
+ * @var bool $isAdmin Global administrator
+ */
+$invalid = static fn (string $field): string => $errorField === $field ? ' aria-invalid="true"' : '';
 ?>
-<a href="#main" class="skip-link"><?= htmlspecialchars($t('a11y.skip_to_content'), ENT_QUOTES, 'UTF-8') ?></a>
-<header>
-  <div>
-    <h1><?= htmlspecialchars($t('dashboard.title'), ENT_QUOTES, 'UTF-8') ?></h1>
-    <small><?= htmlspecialchars($t('dashboard.welcome', ['name' => $user['display_name'] ?? '']), ENT_QUOTES, 'UTF-8') ?></small>
+<?= $partial('head', ['title' => $t('dashboard.title')]) ?>
+<body class="app">
+<?= $partial('skip_link') ?>
+<?= $partial('topbar', ['onDashboard' => true]) ?>
+<main id="main" class="wrap">
+  <div class="pagehead">
+    <div>
+      <h1><?= $e($t('dashboard.title')) ?></h1>
+      <p class="muted"><?= $e($t('dashboard.welcome', ['name' => $format->isolate((string) ($user['display_name'] ?? ''))])) ?></p>
+    </div>
+    <nav class="secnav" aria-label="<?= $e($t('nav.on_this_page')) ?>">
+      <a href="#projects"><?= $e($t('nav.projects')) ?></a>
+      <a href="#scans"><?= $e($t('dashboard.latest_scans')) ?></a>
+      <a href="#settings"><?= $e($t('nav.settings')) ?></a>
+      <a href="#api-tokens"><?= $e($t('nav.api_tokens')) ?></a>
+      <?php if ($updater !== null): ?>
+        <a href="#updater"><?= $e($t('updater.title')) ?></a>
+      <?php endif; ?>
+    </nav>
   </div>
-  <nav class="nav" aria-label="Main navigation">
-    <a href="/dashboard"><?= htmlspecialchars($t('nav.dashboard'), ENT_QUOTES, 'UTF-8') ?></a>
-    <form class="inline" method="post" action="/logout">
-      <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-      <button type="submit"><?= htmlspecialchars($t('nav.logout'), ENT_QUOTES, 'UTF-8') ?></button>
-    </form>
-  </nav>
-</header>
-<main id="main" class="container">
-  <?php if (!empty($flash)): ?>
-    <div class="flash <?= htmlspecialchars($flash['type'], ENT_QUOTES, 'UTF-8') ?>" role="status">
-      <?= htmlspecialchars($flash['message'], ENT_QUOTES, 'UTF-8') ?>
+
+  <?php if ($flash !== null): ?>
+    <?= $partial('flash', $flash) ?>
+  <?php endif; ?>
+
+  <?php if ($newToken !== null): ?>
+    <div class="token" role="alert">
+      <p style="font-weight:600;color:var(--strong)"><?= $e($t('api.token_created')) ?></p>
+      <div class="token-row">
+        <code class="mono break" dir="ltr" id="new-token"><?= $e($newToken) ?></code>
+        <?php /* Shown by the script below: it cannot work without JavaScript. */ ?>
+        <button type="button" class="btn quiet" style="display:none" data-copy="new-token" data-copied="<?= $e($t('api.copied')) ?>"><?= $partial('icon', ['name' => 'copy']) ?><span data-label><?= $e($t('api.copy')) ?></span></button>
+      </div>
     </div>
   <?php endif; ?>
 
-  <?php if (!empty($newToken)): ?>
-    <div class="panel" role="alert">
-      <strong><?= htmlspecialchars($t('api.token_created'), ENT_QUOTES, 'UTF-8') ?></strong>
-      <div class="mono" style="margin-top:8px;"><?= htmlspecialchars($newToken, ENT_QUOTES, 'UTF-8') ?></div>
-      <?php unset($_SESSION['new_token']); ?>
-    </div>
-  <?php endif; ?>
-
-  <section class="grid">
-    <article class="panel">
-      <h2><?= htmlspecialchars($t('nav.projects'), ENT_QUOTES, 'UTF-8') ?></h2>
-      <?php if (empty($projects)): ?>
-        <p><?= htmlspecialchars($t('project.no_projects'), ENT_QUOTES, 'UTF-8') ?></p>
+  <section class="panel split" id="projects">
+    <div class="pad">
+      <div class="panel-h"><h2><?= $e($t('nav.projects')) ?></h2></div>
+      <?php if ($projects === []): ?>
+        <div class="empty"><p><?= $e($t('project.no_projects')) ?></p><p class="muted"><?= $e($t('project.empty_help')) ?></p></div>
       <?php else: ?>
-        <table>
+        <table class="tbl stack projects">
+          <caption class="sr"><?= $e($t('nav.projects')) ?></caption>
           <thead>
             <tr>
-              <th scope="col"><?= htmlspecialchars($t('project.name'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th scope="col"><?= htmlspecialchars($t('project.root_domain'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th scope="col"><?= htmlspecialchars($t('scan.status'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th scope="col"><?= htmlspecialchars($t('common.actions'), ENT_QUOTES, 'UTF-8') ?></th>
+              <th scope="col" style="width:40%"><?= $e($t('project.name')) ?></th>
+              <th scope="col" style="width:32%"><?= $e($t('project.root_domain')) ?></th>
+              <th scope="col" style="width:14%"><?= $e($t('project.role')) ?></th>
+              <th scope="col" style="width:14%"><?= $e($t('common.actions')) ?></th>
             </tr>
           </thead>
           <tbody>
             <?php foreach ($projects as $project): ?>
               <tr>
-                <td><?= htmlspecialchars($project['name'], ENT_QUOTES, 'UTF-8') ?></td>
-                <td class="mono"><?= htmlspecialchars($project['root_domain'], ENT_QUOTES, 'UTF-8') ?></td>
-                <td><span class="pill"><?= htmlspecialchars($project['membership_role'], ENT_QUOTES, 'UTF-8') ?></span></td>
-                <td><a href="/projects/<?= (int) $project['id'] ?>"><?= htmlspecialchars($t('project.open'), ENT_QUOTES, 'UTF-8') ?></a></td>
+                <td class="full" data-label="<?= $e($t('project.name')) ?>"><strong><bdi><?= $e($project['name']) ?></bdi></strong></td>
+                <td data-label="<?= $e($t('project.root_domain')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($project['root_domain']) ?></span></td>
+                <td data-label="<?= $e($t('project.role')) ?>"><span class="tag role"><?= $e($t('role.' . $project['membership_role'])) ?></span></td>
+                <td class="act full" data-label="<?= $e($t('common.actions')) ?>"><a href="/projects/<?= (int) $project['id'] ?>"><?= $e($t('project.open')) ?><span class="sr"> <bdi><?= $e($project['name']) ?></bdi></span></a></td>
               </tr>
             <?php endforeach; ?>
           </tbody>
         </table>
       <?php endif; ?>
-    </article>
-
-    <aside class="panel">
-      <h2><?= htmlspecialchars($t('dashboard.create_project'), ENT_QUOTES, 'UTF-8') ?></h2>
-      <?php if (!empty($error)): ?><p style="color:#b91c1c"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
+    </div>
+    <div class="add pad">
+      <h3><?= $e($t('dashboard.create_project')) ?></h3>
+      <?php if ($error !== null): ?>
+        <?= $partial('flash', ['type' => 'error', 'message' => $error]) ?>
+      <?php endif; ?>
       <form method="post" action="/projects">
-        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <label for="project-name"><?= htmlspecialchars($t('project.name'), ENT_QUOTES, 'UTF-8') ?></label>
-        <input id="project-name" type="text" name="name" required>
-
-        <label for="project-root-domain"><?= htmlspecialchars($t('project.root_domain'), ENT_QUOTES, 'UTF-8') ?></label>
-        <input id="project-root-domain" type="text" name="root_domain" placeholder="example.com" required>
-
-        <label for="project-description"><?= htmlspecialchars($t('project.description'), ENT_QUOTES, 'UTF-8') ?></label>
-        <textarea id="project-description" name="description"></textarea>
-
-        <button type="submit"><?= htmlspecialchars($t('project.create'), ENT_QUOTES, 'UTF-8') ?></button>
+        <input type="hidden" name="_csrf" value="<?= $e($csrfToken) ?>">
+        <fieldset>
+          <div class="f">
+            <label for="project-name"><?= $e($t('project.name')) ?></label>
+            <input id="project-name" type="text" name="name" value="<?= $e($projectForm['name']) ?>" required dir="auto"<?= $invalid('name') ?>>
+          </div>
+          <div class="f">
+            <label for="project-root-domain"><?= $e($t('project.root_domain')) ?></label>
+            <input id="project-root-domain" class="m" type="text" name="root_domain" value="<?= $e($projectForm['root_domain']) ?>" placeholder="example.com" required dir="ltr" aria-describedby="project-root-domain-hint"<?= $invalid('root_domain') ?>>
+            <p class="hint" id="project-root-domain-hint"><?= $e($t('project.root_domain_hint')) ?></p>
+          </div>
+          <div class="f">
+            <label for="project-description"><?= $e($t('project.description')) ?></label>
+            <textarea id="project-description" name="description" rows="3" dir="auto"><?= $e($projectForm['description']) ?></textarea>
+          </div>
+          <div class="actions"><button type="submit" class="btn"><?= $e($t('project.create')) ?></button></div>
+        </fieldset>
       </form>
-    </aside>
+    </div>
   </section>
 
-  <section class="panel">
-    <h2><?= htmlspecialchars($t('dashboard.latest_scans'), ENT_QUOTES, 'UTF-8') ?></h2>
-    <?php if (empty($latestScans)): ?>
-      <p><?= htmlspecialchars($t('dashboard.no_scans'), ENT_QUOTES, 'UTF-8') ?></p>
+  <section class="panel pad" id="scans">
+    <div class="panel-h">
+      <h2><?= $e($t('dashboard.latest_scans')) ?></h2>
+      <?php if ($projects !== []): ?>
+        <p class="muted small"><?= $e($t('dashboard.latest_scans_scope', ['project' => $format->isolate($projects[0]['name'])])) ?></p>
+      <?php endif; ?>
+    </div>
+    <?php if ($latestScans === []): ?>
+      <div class="empty"><p><?= $e($t('dashboard.no_scans')) ?></p><p class="muted"><?= $e($t('dashboard.no_scans_help')) ?></p></div>
     <?php else: ?>
-      <table>
+      <table class="tbl stack">
+        <caption class="sr"><?= $e($t('dashboard.latest_scans')) ?></caption>
         <thead>
           <tr>
-            <th scope="col">ID</th>
-            <th scope="col"><?= htmlspecialchars($t('scan.status'), ENT_QUOTES, 'UTF-8') ?></th>
-            <th scope="col"><?= htmlspecialchars($t('scan.total_targets'), ENT_QUOTES, 'UTF-8') ?></th>
-            <th scope="col"><?= htmlspecialchars($t('scan.processed_targets'), ENT_QUOTES, 'UTF-8') ?></th>
-            <th scope="col"><?= htmlspecialchars($t('scan.created_at'), ENT_QUOTES, 'UTF-8') ?></th>
+            <th scope="col" style="width:14%"><?= $e($t('scan.id')) ?></th>
+            <th scope="col" style="width:18%"><?= $e($t('scan.status')) ?></th>
+            <th scope="col" class="num" style="width:14%"><?= $e($t('scan.total_targets')) ?></th>
+            <th scope="col" style="width:28%"><?= $e($t('scan.processed_targets')) ?></th>
+            <th scope="col" style="width:26%"><?= $e($t('scan.created_at')) ?></th>
           </tr>
         </thead>
         <tbody>
           <?php foreach ($latestScans as $scan): ?>
+            <?php
+            $total = (int) $scan['total_targets'];
+            $processed = (int) $scan['processed_targets'];
+            $stopped = in_array($scan['status'], ['failed', 'cancelled'], true) ? ' class="stopped"' : '';
+            ?>
             <tr>
-              <td><a href="/scans/<?= (int) $scan['id'] ?>">#<?= (int) $scan['id'] ?></a></td>
-              <td><?= htmlspecialchars($scan['status'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= (int) $scan['total_targets'] ?></td>
-              <td><?= (int) $scan['processed_targets'] ?></td>
-              <td><?= htmlspecialchars((string) $scan['created_at'], ENT_QUOTES, 'UTF-8') ?></td>
+              <td data-label="<?= $e($t('scan.id')) ?>"><a href="/scans/<?= (int) $scan['id'] ?>"><span class="mono">#<?= (int) $scan['id'] ?></span></a></td>
+              <td data-label="<?= $e($t('scan.status')) ?>"><?= $partial('status_badge', ['status' => $scan['status']]) ?></td>
+              <td class="num" data-label="<?= $e($t('scan.total_targets')) ?>"><?= $total ?></td>
+              <td data-label="<?= $e($t('scan.processed_targets')) ?>"><span class="prog"><progress max="<?= max(1, $total) ?>" value="<?= $processed ?>"<?= $stopped ?> aria-label="<?= $e($t('scan.processed_targets')) ?>"></progress><span><?= $processed ?> / <?= $total ?></span></span></td>
+              <td class="full" data-label="<?= $e($t('scan.created_at')) ?>"><?= $format->time($scan['created_at']) ?></td>
             </tr>
           <?php endforeach; ?>
         </tbody>
@@ -163,123 +146,92 @@ $isAdmin = is_array($roles) && in_array('admin', $roles, true);
     <?php endif; ?>
   </section>
 
-  <section class="panel">
-    <h2><?= htmlspecialchars($t('nav.settings'), ENT_QUOTES, 'UTF-8') ?></h2>
-    <form method="post" action="/settings">
-      <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-      <div class="row">
-        <div>
-          <label for="settings-locale"><?= htmlspecialchars($t('settings.locale'), ENT_QUOTES, 'UTF-8') ?></label>
-          <select id="settings-locale" name="locale">
-            <?php foreach ($supportedLocales as $supportedLocale): ?>
-              <option value="<?= htmlspecialchars($supportedLocale, ENT_QUOTES, 'UTF-8') ?>" <?= $supportedLocale === $locale ? 'selected' : '' ?>>
-                <?= htmlspecialchars($supportedLocale, ENT_QUOTES, 'UTF-8') ?>
-              </option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div>
-          <label for="settings-retention"><?= htmlspecialchars($t('settings.retention_days'), ENT_QUOTES, 'UTF-8') ?></label>
-          <input id="settings-retention" type="number" min="1" max="3650" name="retention_days" value="<?= (int) ($settingsForm['retention_days'] ?? 90) ?>">
-        </div>
-      </div>
-      <label><input class="inline" type="checkbox" name="telemetry" value="1" <?= !empty($settingsForm['telemetry_enabled']) ? 'checked' : '' ?>> <?= htmlspecialchars($t('settings.telemetry'), ENT_QUOTES, 'UTF-8') ?></label>
-      <button type="submit"><?= htmlspecialchars($t('settings.save'), ENT_QUOTES, 'UTF-8') ?></button>
-    </form>
-  </section>
+  <div class="pair">
+    <section class="panel pad" id="settings">
+      <div class="panel-h"><h2><?= $e($t('nav.settings')) ?></h2></div>
+      <form method="post" action="/settings">
+        <input type="hidden" name="_csrf" value="<?= $e($csrfToken) ?>">
+        <fieldset>
+          <div class="f">
+            <label for="settings-locale"><?= $e($t('settings.locale')) ?></label>
+            <select id="settings-locale" name="locale">
+              <?php foreach ($supportedLocales as $supportedLocale): ?>
+                <option value="<?= $e($supportedLocale) ?>"<?= $supportedLocale === $locale ? ' selected' : '' ?>><?= $e($format->localeName($supportedLocale)) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <div class="f">
+            <label for="settings-retention"><?= $e($t('settings.retention_days')) ?></label>
+            <input id="settings-retention" type="number" name="retention_days" value="<?= $settingsForm['retention_days'] ?>" <?= $isAdmin ? 'min="1" max="3650"' : 'readonly' ?> aria-describedby="settings-retention-hint">
+            <p class="hint" id="settings-retention-hint"><?= $e($t($isAdmin ? 'settings.retention_hint' : 'settings.admin_only')) ?></p>
+          </div>
+          <label class="check"><input type="checkbox" name="telemetry" value="1"<?= $settingsForm['telemetry_enabled'] ? ' checked' : '' ?><?= $isAdmin ? '' : ' disabled' ?>><?= $e($t('settings.telemetry')) ?></label>
+          <div class="actions"><button type="submit" class="btn"><?= $e($t('settings.save')) ?></button></div>
+        </fieldset>
+      </form>
+    </section>
 
-  <?php if ($isAdmin): ?>
-  <section class="panel">
-    <h2><?= htmlspecialchars($t('updater.title'), ENT_QUOTES, 'UTF-8') ?></h2>
-    <div class="row">
-      <div>
-        <strong><?= htmlspecialchars($t('updater.current_version'), ENT_QUOTES, 'UTF-8') ?>:</strong>
-        <span class="mono"><?= htmlspecialchars((string) ($updaterState['current_version'] ?: 'n/a'), ENT_QUOTES, 'UTF-8') ?></span>
+    <section class="panel pad" id="api-tokens">
+      <div class="panel-h">
+        <h2><?= $e($t('nav.api_tokens')) ?></h2>
+        <p class="muted small"><?= $e($t('api.once')) ?></p>
       </div>
-      <div>
-        <strong><?= htmlspecialchars($t('updater.latest_version'), ENT_QUOTES, 'UTF-8') ?>:</strong>
-        <span class="mono"><?= htmlspecialchars((string) ($updaterState['latest_version'] ?: 'n/a'), ENT_QUOTES, 'UTF-8') ?></span>
-      </div>
-    </div>
-    <p>
-      <strong><?= htmlspecialchars($t('updater.update_available'), ENT_QUOTES, 'UTF-8') ?>:</strong>
-      <?= !empty($updaterState['update_available']) ? htmlspecialchars($t('common.yes'), ENT_QUOTES, 'UTF-8') : htmlspecialchars($t('common.no'), ENT_QUOTES, 'UTF-8') ?>
-    </p>
-    <p>
-      <strong><?= htmlspecialchars($t('updater.branch_commit'), ENT_QUOTES, 'UTF-8') ?>:</strong>
-      <?php $shortCommit = $updaterState['current_commit'] !== '' ? substr((string) $updaterState['current_commit'], 0, 12) : '-'; ?>
-      <span class="mono"><?= htmlspecialchars((string) (($updaterState['current_branch'] ?: '-') . ' @ ' . $shortCommit), ENT_QUOTES, 'UTF-8') ?></span>
-    </p>
-    <p>
-      <strong><?= htmlspecialchars($t('updater.last_check'), ENT_QUOTES, 'UTF-8') ?>:</strong>
-      <span class="mono"><?= htmlspecialchars((string) ($updaterState['last_checked_at'] ?: 'n/a'), ENT_QUOTES, 'UTF-8') ?></span>
-      (<?= htmlspecialchars((string) ($updaterState['last_check_status'] ?: 'n/a'), ENT_QUOTES, 'UTF-8') ?>)
-    </p>
-    <p>
-      <strong><?= htmlspecialchars($t('updater.last_apply'), ENT_QUOTES, 'UTF-8') ?>:</strong>
-      <span class="mono"><?= htmlspecialchars((string) ($updaterState['last_apply_at'] ?: 'n/a'), ENT_QUOTES, 'UTF-8') ?></span>
-      (<?= htmlspecialchars((string) ($updaterState['last_apply_status'] ?: 'n/a'), ENT_QUOTES, 'UTF-8') ?>)
-    </p>
-    <p>
-      <strong><?= htmlspecialchars($t('updater.interval_minutes'), ENT_QUOTES, 'UTF-8') ?>:</strong>
-      <?= (int) ($updaterConfig['interval_minutes'] ?? 60) ?>
-      | <strong><?= htmlspecialchars($t('updater.enabled'), ENT_QUOTES, 'UTF-8') ?>:</strong>
-      <?= !empty($updaterConfig['enabled']) ? htmlspecialchars($t('common.yes'), ENT_QUOTES, 'UTF-8') : htmlspecialchars($t('common.no'), ENT_QUOTES, 'UTF-8') ?>
-    </p>
-    <?php if (!empty($updaterState['latest_url'])): ?>
-      <p><a href="<?= htmlspecialchars((string) $updaterState['latest_url'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener noreferrer"><?= htmlspecialchars($t('updater.latest_release_link'), ENT_QUOTES, 'UTF-8') ?></a></p>
-    <?php endif; ?>
-    <?php if (!empty($updaterState['restart_required'])): ?>
-      <p style="color:#b91c1c"><strong><?= htmlspecialchars($t('updater.restart_required'), ENT_QUOTES, 'UTF-8') ?></strong></p>
-    <?php endif; ?>
-    <?php if (!empty($updaterState['last_check_error'])): ?>
-      <p style="color:#b91c1c"><strong><?= htmlspecialchars($t('updater.last_check_error'), ENT_QUOTES, 'UTF-8') ?>:</strong> <span class="mono"><?= htmlspecialchars((string) $updaterState['last_check_error'], ENT_QUOTES, 'UTF-8') ?></span></p>
-    <?php endif; ?>
-    <?php if (!empty($updaterState['last_apply_error'])): ?>
-      <p style="color:#b91c1c"><strong><?= htmlspecialchars($t('updater.last_apply_error'), ENT_QUOTES, 'UTF-8') ?>:</strong> <span class="mono"><?= htmlspecialchars((string) $updaterState['last_apply_error'], ENT_QUOTES, 'UTF-8') ?></span></p>
-    <?php endif; ?>
-    <div class="row">
-      <form method="post" action="/settings/updater/check">
-        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <button type="submit"><?= htmlspecialchars($t('updater.check_now'), ENT_QUOTES, 'UTF-8') ?></button>
+      <form method="post" action="/api-tokens">
+        <input type="hidden" name="_csrf" value="<?= $e($csrfToken) ?>">
+        <fieldset>
+          <div class="f">
+            <label for="api-token-name"><?= $e($t('api.name')) ?></label>
+            <input id="api-token-name" type="text" name="name" required dir="auto">
+          </div>
+          <div class="f">
+            <label for="api-token-scopes"><?= $e($t('api.scopes')) ?></label>
+            <textarea id="api-token-scopes" class="m" name="scopes" rows="4" dir="ltr" aria-describedby="api-token-scopes-hint">scans:read, scans:write, projects:write, exports:read, schedules:write, webhooks:test</textarea>
+            <p class="hint" id="api-token-scopes-hint"><?= $e($t('api.scopes_hint')) ?></p>
+          </div>
+          <div class="actions"><button type="submit" class="btn"><?= $e($t('api.create')) ?></button></div>
+        </fieldset>
       </form>
-      <form method="post" action="/settings/updater/apply">
-        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <button type="submit"><?= htmlspecialchars($t('updater.apply_now'), ENT_QUOTES, 'UTF-8') ?></button>
-      </form>
-    </div>
-  </section>
+    </section>
+  </div>
+
+  <?php if ($updater !== null): ?>
+    <?= $partial('updater_panel', $updater) ?>
   <?php endif; ?>
-
-  <section class="panel">
-    <h2><?= htmlspecialchars($t('nav.api_tokens'), ENT_QUOTES, 'UTF-8') ?></h2>
-    <form method="post" action="/api-tokens">
-      <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-      <div class="row">
-        <div>
-          <label for="api-token-name"><?= htmlspecialchars($t('api.name'), ENT_QUOTES, 'UTF-8') ?></label>
-          <input id="api-token-name" type="text" name="name" required>
-        </div>
-        <div>
-          <label for="api-token-scopes"><?= htmlspecialchars($t('api.scopes'), ENT_QUOTES, 'UTF-8') ?> (comma separated)</label>
-          <input id="api-token-scopes" type="text" name="scopes" value="scans:read,scans:write,projects:write,exports:read,schedules:write,webhooks:test">
-        </div>
-      </div>
-      <button type="submit"><?= htmlspecialchars($t('api.create'), ENT_QUOTES, 'UTF-8') ?></button>
-    </form>
-  </section>
 </main>
-<?php require __DIR__ . '/partials/form_submit_feedback.php'; ?>
+<?= $partial('foot') ?>
+<?= $partial('form_submit_feedback') ?>
 <script>
   document.addEventListener('keydown', (event) => {
     if (event.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
-      const firstInput = document.querySelector('input, textarea');
+      const firstInput = document.querySelector('input:not([type="hidden"]), textarea');
       if (firstInput) {
         event.preventDefault();
         firstInput.focus();
       }
     }
   });
+
+  // The clipboard is only available on HTTPS and localhost.
+  const copyButton = document.querySelector('[data-copy]');
+  if (copyButton && navigator.clipboard) {
+    const label = copyButton.querySelector('[data-label]');
+    const copyText = label.textContent;
+    const token = document.getElementById(copyButton.dataset.copy);
+    let timer;
+    copyButton.style.display = '';
+    copyButton.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(token.textContent);
+      } catch {
+        // Blocked by the browser: select the token so that it can be copied by hand.
+        getSelection().selectAllChildren(token);
+        return;
+      }
+      label.textContent = copyButton.dataset.copied;
+      clearTimeout(timer);
+      timer = setTimeout(() => { label.textContent = copyText; }, 3000);
+    });
+  }
 </script>
 </body>
 </html>

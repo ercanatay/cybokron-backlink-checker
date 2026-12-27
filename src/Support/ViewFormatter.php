@@ -15,6 +15,19 @@ use NumberFormatter;
  */
 final class ViewFormatter
 {
+    private const LOCALE_NAMES = [
+        'en-US' => 'English (US)',
+        'tr-TR' => 'Türkçe',
+        'es-ES' => 'Español',
+        'fr-FR' => 'Français',
+        'de-DE' => 'Deutsch',
+        'it-IT' => 'Italiano',
+        'pt-BR' => 'Português (Brasil)',
+        'nl-NL' => 'Nederlands',
+        'ru-RU' => 'Русский',
+        'ar-SA' => 'العربية',
+    ];
+
     private readonly string $formatLocale;
 
     public function __construct(private readonly string $locale)
@@ -48,6 +61,14 @@ final class ViewFormatter
     public static function isolate(string $value): string
     {
         return "\u{2068}" . $value . "\u{2069}";
+    }
+
+    /**
+     * Name of a language in that language, the same in every catalog.
+     */
+    public static function localeName(string $locale): string
+    {
+        return self::LOCALE_NAMES[$locale] ?? $locale;
     }
 
     /**

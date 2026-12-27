@@ -51,4 +51,13 @@ return static function (TestRunner $t): void {
         $t->assertSame('&lt;a href=&#039;x&#039;&gt;&amp;&quot;', ViewFormatter::escape("<a href='x'>&\""));
         $t->assertSame("a\u{FFFD}", ViewFormatter::escape("a\xFF"), 'invalid UTF-8 does not empty the text');
     });
+
+    $t->test('every catalog language has a name', static function () use ($t): void {
+        foreach (glob(dirname(__DIR__, 2) . '/resources/lang/*.json') ?: [] as $file) {
+            $locale = basename($file, '.json');
+            $t->assertTrue(ViewFormatter::localeName($locale) !== $locale, $locale);
+        }
+        $t->assertSame('Türkçe', ViewFormatter::localeName('tr-TR'));
+        $t->assertSame('xx-XX', ViewFormatter::localeName('xx-XX'));
+    });
 };

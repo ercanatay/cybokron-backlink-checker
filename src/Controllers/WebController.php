@@ -93,28 +93,7 @@ final class WebController
 
     public function dashboard(Request $request): Response
     {
-        $user = $this->requireUser();
-        $projects = $this->projects->listForUser((int) $user['id']);
-        $telemetry = $this->settings->get('telemetry.enabled', ['enabled' => false]);
-        $retention = $this->settings->get('retention.days', ['days' => 90]);
-
-        $latestScans = [];
-        if ($projects !== []) {
-            $latestScans = $this->scans->listScansByProject((int) $projects[0]['id'], 10);
-        }
-
-        return Response::html($this->render('dashboard', [
-            'projects' => $projects,
-            'latestScans' => $latestScans,
-            'error' => null,
-            'flash' => $this->pullFlash(),
-            'settingsForm' => [
-                'telemetry_enabled' => (bool) ($telemetry['enabled'] ?? false),
-                'retention_days' => max(1, (int) ($retention['days'] ?? 90)),
-            ],
-            'updaterConfig' => $this->updater->config(),
-            'updaterState' => $this->updater->state(),
-        ]));
+        return Response::html($this->renderDashboard($this->requireUser()));
     }
 
     public function createProject(Request $request): Response
@@ -133,18 +112,7 @@ final class WebController
             $this->flash('success', $this->t('flash.project_created'));
             return Response::redirect('/projects/' . $projectId);
         } catch (ValidationException $e) {
-            return Response::html($this->render('dashboard', [
-                'projects' => $this->projects->listForUser((int) $user['id']),
-                'latestScans' => [],
-                'error' => $this->validationMessage($e),
-                'flash' => null,
-                'settingsForm' => [
-                    'telemetry_enabled' => false,
-                    'retention_days' => 90,
-                ],
-                'updaterConfig' => $this->updater->config(),
-                'updaterState' => $this->updater->state(),
-            ]), 422);
+            return Response::html($this->renderDashboard($user, $request->post, $e), 422);
         }
     }
 
@@ -478,8 +446,8 @@ final class WebController
 
         $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
 
+        // The dashboard shows it once, together with the success message.
         $_SESSION['new_token'] = $token['plain'];
-        $this->flash('success', $this->t('api.token_created'));
 
         return Response::redirect('/dashboard');
     }
@@ -563,6 +531,45 @@ final class WebController
     }
 
     /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $projectForm Submitted project fields, kept in the form when $error is set
+     */
+    private function renderDashboard(array $user, array $projectForm = [], ?ValidationException $error = null): string
+    {
+        $isAdmin = $this->isAdmin($user);
+        $projects = $this->projects->listForUser((int) $user['id']);
+        $telemetry = $this->settings->get('telemetry.enabled', ['enabled' => false]);
+        $retention = $this->settings->get('retention.days', ['days' => 90]);
+
+        $page = $this->render('dashboard', [
+            'projects' => $projects,
+            'latestScans' => $projects === [] ? [] : $this->scans->listScansByProject((int) $projects[0]['id'], 10),
+            'flash' => $this->pullFlash(),
+            'newToken' => $_SESSION['new_token'] ?? null,
+            'error' => $error === null ? null : $this->validationMessage($error),
+            'errorField' => match ($error?->details()['message_key'] ?? null) {
+                'validation.project_name_required' => 'name',
+                'validation.root_domain' => 'root_domain',
+                default => null,
+            },
+            'projectForm' => [
+                'name' => (string) ($projectForm['name'] ?? ''),
+                'root_domain' => (string) ($projectForm['root_domain'] ?? ''),
+                'description' => (string) ($projectForm['description'] ?? ''),
+            ],
+            'settingsForm' => [
+                'telemetry_enabled' => (bool) ($telemetry['enabled'] ?? false),
+                'retention_days' => max(1, (int) ($retention['days'] ?? 90)),
+            ],
+            'isAdmin' => $isAdmin,
+            'updater' => $isAdmin ? ['config' => $this->updater->config(), 'state' => $this->updater->state()] : null,
+        ]);
+        unset($_SESSION['new_token']);
+
+        return $page;
+    }
+
+    /**
      * @param array<string, mixed> $data
      */
     private function render(string $view, array $data = []): string
@@ -581,7 +588,6 @@ final class WebController
             'locale' => $locale,
             'supportedLocales' => $this->translator->supported(),
             'isRtl' => $isRtl,
-            'newToken' => $_SESSION['new_token'] ?? null,
         ]));
     }
 
