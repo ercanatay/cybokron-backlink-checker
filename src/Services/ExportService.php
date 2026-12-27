@@ -76,14 +76,6 @@ final class ExportService
     }
 
     /**
-     * @return array<string, mixed>|null
-     */
-    public function findForProject(int $exportId, int $projectId): ?array
-    {
-        return $this->db->fetchOne('SELECT * FROM exports WHERE id = ? AND project_id = ?', [$exportId, $projectId]);
-    }
-
-    /**
      * @param array<int, array<string, mixed>> $rows
      */
     private function writeCsv(string $path, array $rows, string $delimiter): bool
@@ -94,7 +86,8 @@ final class ExportService
         }
 
         $headers = ['Source URL', 'Source Domain', 'Final URL', 'HTTP Status', 'Meta Noindex', 'X-Robots Noindex', 'Backlink', 'Link Type', 'Anchor Text', 'DA', 'PA', 'Error'];
-        fputcsv($fh, $headers, $delimiter);
+        // An empty escape character gives RFC 4180 output; PHP's legacy "\\" default breaks fields containing \".
+        fputcsv($fh, $headers, $delimiter, '"', '');
 
         foreach ($rows as $row) {
             fputcsv($fh, [
@@ -110,7 +103,7 @@ final class ExportService
                 $row['domain_authority'] ?? '',
                 $row['page_authority'] ?? '',
                 $row['error_message'] ?? '',
-            ], $delimiter);
+            ], $delimiter, '"', '');
         }
 
         fclose($fh);

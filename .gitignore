@@ -5,6 +5,7 @@
 /storage/logs/*.log
 /storage/exports/*
 !/storage/exports/.gitkeep
+/storage/updater/
 /.phpunit.result.cache
 .DS_Store
 /server.log

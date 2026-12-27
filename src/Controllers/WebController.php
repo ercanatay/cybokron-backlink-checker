@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace BacklinkChecker\Controllers;
 
 use BacklinkChecker\Database\Database;
+use BacklinkChecker\Exceptions\CsrfException;
 use BacklinkChecker\Exceptions\ValidationException;
 use BacklinkChecker\Http\Request;
 use BacklinkChecker\Http\Response;
@@ -21,6 +22,8 @@ use BacklinkChecker\Services\ScanService;
 use BacklinkChecker\Services\ScheduleService;
 use BacklinkChecker\Services\SettingsService;
 use BacklinkChecker\Services\UpdaterService;
+use BacklinkChecker\Support\ResultFilters;
+use BacklinkChecker\Support\ViewFormatter;
 use BacklinkChecker\Support\ViewRenderer;
 
 final class WebController
@@ -91,28 +94,7 @@ final class WebController
 
     public function dashboard(Request $request): Response
     {
-        $user = $this->requireUser();
-        $projects = $this->projects->listForUser((int) $user['id']);
-        $telemetry = $this->settings->get('telemetry.enabled', ['enabled' => false]);
-        $retention = $this->settings->get('retention.days', ['days' => 90]);
-
-        $latestScans = [];
-        if ($projects !== []) {
-            $latestScans = $this->scans->listScansByProject((int) $projects[0]['id'], 10);
-        }
-
-        return Response::html($this->render('dashboard', [
-            'projects' => $projects,
-            'latestScans' => $latestScans,
-            'error' => null,
-            'flash' => $this->pullFlash(),
-            'settingsForm' => [
-                'telemetry_enabled' => (bool) ($telemetry['enabled'] ?? false),
-                'retention_days' => max(1, (int) ($retention['days'] ?? 90)),
-            ],
-            'updaterConfig' => $this->updater->config(),
-            'updaterState' => $this->updater->state(),
-        ]));
+        return Response::html($this->renderDashboard($this->requireUser()));
     }
 
     public function createProject(Request $request): Response
@@ -128,21 +110,10 @@ final class WebController
                 (string) ($request->post['description'] ?? '')
             );
             $this->audit->log((int) $user['id'], 'project.create', 'project', (string) $projectId);
-            $this->flash('success', 'Project created');
+            $this->flash('success', $this->t('flash.project_created'));
             return Response::redirect('/projects/' . $projectId);
         } catch (ValidationException $e) {
-            return Response::html($this->render('dashboard', [
-                'projects' => $this->projects->listForUser((int) $user['id']),
-                'latestScans' => [],
-                'error' => $e->getMessage(),
-                'flash' => null,
-                'settingsForm' => [
-                    'telemetry_enabled' => false,
-                    'retention_days' => 90,
-                ],
-                'updaterConfig' => $this->updater->config(),
-                'updaterState' => $this->updater->state(),
-            ]), 422);
+            return Response::html($this->renderDashboard($user, $request->post, $e), 422);
         }
     }
 
@@ -163,6 +134,10 @@ final class WebController
         $notifications = $this->projects->notifications($projectId);
         $savedViews = $this->savedViews->listForUser((int) $user['id'], $projectId);
         $schedules = $this->schedules->listByProject($projectId);
+        $flash = $this->pullFlash();
+        // The forms only explain these rules; every POST action checks them again.
+        $isAdmin = $this->isAdmin($user);
+        $role = (string) $project['membership_role'];
 
         return Response::html($this->render('project', [
             'project' => $project,
@@ -171,8 +146,17 @@ final class WebController
             'notifications' => $notifications,
             'savedViews' => $savedViews,
             'schedules' => $schedules,
-            'error' => null,
-            'flash' => $this->pullFlash(),
+            'canEdit' => $isAdmin || in_array($role, ['admin', 'editor'], true),
+            'canManageMembers' => $isAdmin || $role === 'admin',
+            'flash' => $flash,
+            'errorField' => match ($flash['key'] ?? null) {
+                'validation.root_domain' => 'scan-root-domain',
+                'validation.urls_required', 'validation.urls_limit' => 'scan-urls',
+                'validation.rrule' => 'schedule-rrule',
+                'validation.channel' => 'notification-channel',
+                'validation.user_not_found' => 'member-email',
+                default => null,
+            },
         ]));
     }
 
@@ -201,9 +185,9 @@ final class WebController
                 (string) ($request->post['role'] ?? 'viewer')
             );
             $this->audit->log((int) $user['id'], 'project.member.upsert', 'project', (string) $projectId);
-            $this->flash('success', 'Member updated');
+            $this->flash('success', $this->t('flash.member_updated'));
         } catch (ValidationException $e) {
-            $this->flash('error', $e->getMessage());
+            $this->flashValidation($e);
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -235,9 +219,9 @@ final class WebController
                 (string) ($request->post['destination'] ?? ''),
                 (string) ($request->post['secret'] ?? '')
             );
-            $this->flash('success', 'Notification added');
+            $this->flash('success', $this->t('flash.notification_added'));
         } catch (ValidationException $e) {
-            $this->flash('error', $e->getMessage());
+            $this->flashValidation($e);
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -272,9 +256,9 @@ final class WebController
                 (string) ($request->post['provider'] ?? 'moz')
             );
             $this->audit->log((int) $user['id'], 'scan.create', 'scan', (string) $scanId, ['project_id' => $projectId]);
-            $this->flash('success', 'Scan queued');
+            $this->flash('success', $this->t('flash.scan_queued'));
         } catch (ValidationException $e) {
-            $this->flash('error', $e->getMessage());
+            $this->flashValidation($e);
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -297,11 +281,13 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
+        // Blank text and "0" do not filter the results, so the page must not show them as filters in use.
+        $filter = static fn (string $name): string => is_string($request->query[$name] ?? null) ? (trim($request->query[$name]) ?: '') : '';
         $filters = [
-            'status' => (string) ($request->query['status'] ?? ''),
-            'link_type' => (string) ($request->query['link_type'] ?? ''),
-            'search' => (string) ($request->query['search'] ?? ''),
-            'sort' => (string) ($request->query['sort'] ?? 'id_desc'),
+            'status' => $filter('status'),
+            'link_type' => $filter('link_type'),
+            'search' => $filter('search'),
+            'sort' => $filter('sort') ?: ResultFilters::DEFAULT_SORT,
         ];
 
         $results = $this->scans->results($scanId, $filters);
@@ -376,11 +362,7 @@ final class WebController
         $user = $this->requireUser();
         $exportId = (int) ($params['id'] ?? 0);
 
-        $export = $this->exports->findForProject($exportId, (int) ($request->query['project_id'] ?? 0));
-        if ($export === null) {
-            // Try by any project the user can access
-            $export = $this->findAccessibleExport($exportId, (int) $user['id']);
-        }
+        $export = $this->findAccessibleExport($exportId, (int) $user['id']);
 
         $filePath = (string) ($export['file_path'] ?? '');
         if ($export === null || $filePath === '' || !is_file($filePath) || !$this->exports->isValidExportPath($filePath)) {
@@ -413,7 +395,11 @@ final class WebController
     {
         $user = $this->requireUser();
         $this->requireCsrf($request);
+
         $projectId = (int) ($params['id'] ?? 0);
+        if ($this->projects->findForUser($projectId, (int) $user['id']) === null) {
+            return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
+        }
 
         $this->savedViews->save(
             (int) $user['id'],
@@ -427,7 +413,7 @@ final class WebController
             ]
         );
 
-        $this->flash('success', 'Saved view added');
+        $this->flash('success', $this->t('flash.saved_view_added'));
         return Response::redirect('/projects/' . $projectId);
     }
 
@@ -457,9 +443,9 @@ final class WebController
                 (string) ($request->post['rrule'] ?? 'FREQ=HOURLY;INTERVAL=24'),
                 (string) ($request->post['timezone'] ?? 'UTC')
             );
-            $this->flash('success', 'Schedule created');
+            $this->flash('success', $this->t('flash.schedule_created'));
         } catch (ValidationException $e) {
-            $this->flash('error', $e->getMessage());
+            $this->flashValidation($e);
         }
 
         return Response::redirect('/projects/' . $projectId);
@@ -476,8 +462,8 @@ final class WebController
 
         $token = $this->tokens->createToken((int) $user['id'], $name, $scopes);
 
+        // The dashboard shows it once, together with the success message.
         $_SESSION['new_token'] = $token['plain'];
-        $this->flash('success', $this->t('api.token_created'));
 
         return Response::redirect('/dashboard');
     }
@@ -547,35 +533,78 @@ final class WebController
         return Response::redirect('/dashboard');
     }
 
+    /**
+     * Error card. The title follows the status unless $title is given; $reference is the correlation id for support.
+     */
+    public function renderError(int $status, string $message, ?string $title = null, ?string $reference = null): string
+    {
+        return $this->render('error', [
+            'status' => $status,
+            'title' => $title ?? $this->t('errors.title_' . $status),
+            'message' => $message,
+            'reference' => $reference,
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $projectForm Submitted project fields, kept in the form when $error is set
+     */
+    private function renderDashboard(array $user, array $projectForm = [], ?ValidationException $error = null): string
+    {
+        $isAdmin = $this->isAdmin($user);
+        $projects = $this->projects->listForUser((int) $user['id']);
+        $telemetry = $this->settings->get('telemetry.enabled', ['enabled' => false]);
+        $retention = $this->settings->get('retention.days', ['days' => 90]);
+
+        $page = $this->render('dashboard', [
+            'projects' => $projects,
+            'latestScans' => $projects === [] ? [] : $this->scans->listScansByProject((int) $projects[0]['id'], 10),
+            'flash' => $this->pullFlash(),
+            'newToken' => $_SESSION['new_token'] ?? null,
+            'error' => $error === null ? null : $this->validationMessage($error),
+            'errorField' => match ($error?->details()['message_key'] ?? null) {
+                'validation.project_name_required' => 'name',
+                'validation.root_domain' => 'root_domain',
+                default => null,
+            },
+            'projectForm' => [
+                'name' => (string) ($projectForm['name'] ?? ''),
+                'root_domain' => (string) ($projectForm['root_domain'] ?? ''),
+                'description' => (string) ($projectForm['description'] ?? ''),
+            ],
+            'settingsForm' => [
+                'telemetry_enabled' => (bool) ($telemetry['enabled'] ?? false),
+                'retention_days' => max(1, (int) ($retention['days'] ?? 90)),
+            ],
+            'isAdmin' => $isAdmin,
+            'updater' => $isAdmin ? ['config' => $this->updater->config(), 'state' => $this->updater->state()] : null,
+        ]);
+        unset($_SESSION['new_token']);
+
+        return $page;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
     private function render(string $view, array $data = []): string
     {
         $user = $this->session->user();
-        $locale = (string) ($user['locale'] ?? 'en-US');
+        $locale = $this->session->locale();
         $isRtl = $this->translator->isRtl($locale);
 
         return $this->views->render($view, array_merge($data, [
             't' => fn(string $key, array $params = []): string => $this->translator->trans($key, $params, $locale),
+            'e' => ViewFormatter::escape(...),
+            'format' => new ViewFormatter($locale),
+            'partial' => fn(string $name, array $params = []): string => $this->render('partials/' . $name, $params),
             'csrfToken' => $this->csrf->token(),
             'user' => $user,
             'locale' => $locale,
             'supportedLocales' => $this->translator->supported(),
             'isRtl' => $isRtl,
-            'newToken' => $_SESSION['new_token'] ?? null,
         ]));
-    }
-
-    private function renderError(int $status, string $message): string
-    {
-        return $this->views->render('error', [
-            'status' => $status,
-            'message' => $message,
-            'csrfToken' => $this->csrf->token(),
-            'user' => $this->session->user(),
-            'locale' => (string) (($this->session->user()['locale'] ?? 'en-US')),
-            'supportedLocales' => $this->translator->supported(),
-            'isRtl' => $this->translator->isRtl((string) (($this->session->user()['locale'] ?? 'en-US'))),
-            't' => fn(string $key, array $params = []): string => $this->translator->trans($key, $params, (string) (($this->session->user()['locale'] ?? 'en-US'))),
-        ]);
     }
 
     /**
@@ -595,22 +624,33 @@ final class WebController
     {
         $token = (string) ($request->post['_csrf'] ?? '');
         if (!$this->csrf->validate($token)) {
-            throw new \RuntimeException($this->t('errors.csrf'));
+            throw new CsrfException();
         }
     }
 
     private function flash(string $type, string $message): void
     {
         $_SESSION['_flash'] = ['type' => $type, 'message' => $message];
+        unset($_SESSION['_flash_key']);
     }
 
     /**
-     * @return array<string, string>|null
+     * Error message for the next page, with the key that tells it which field to mark.
+     */
+    private function flashValidation(ValidationException $e): void
+    {
+        $this->flash('error', $this->validationMessage($e));
+        $_SESSION['_flash_key'] = $e->details()['message_key'] ?? null;
+    }
+
+    /**
+     * @return array{type: string, message: string, key: string|null}|null key is set for validation errors
      */
     private function pullFlash(): ?array
     {
         $flash = $_SESSION['_flash'] ?? null;
-        unset($_SESSION['_flash']);
+        $key = $_SESSION['_flash_key'] ?? null;
+        unset($_SESSION['_flash'], $_SESSION['_flash_key']);
 
         if (!is_array($flash)) {
             return null;
@@ -619,14 +659,20 @@ final class WebController
         return [
             'type' => (string) ($flash['type'] ?? 'info'),
             'message' => (string) ($flash['message'] ?? ''),
+            'key' => is_string($key) ? $key : null,
         ];
     }
 
     private function t(string $key, array $params = []): string
     {
-        $locale = (string) (($this->session->user()['locale'] ?? 'en-US'));
+        return $this->translator->trans($key, $params, $this->session->locale());
+    }
 
-        return $this->translator->trans($key, $params, $locale);
+    private function validationMessage(ValidationException $e): string
+    {
+        $key = $e->details()['message_key'] ?? null;
+
+        return is_string($key) ? $this->t($key) : $e->getMessage();
     }
 
     /**

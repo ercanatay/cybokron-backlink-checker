@@ -27,7 +27,7 @@ final class ScheduleService
     ): int {
         $rrule = strtoupper(trim($rrule));
         if (!$this->isSupportedRrule($rrule)) {
-            throw new ValidationException('Unsupported RRULE. Use hourly or weekly rule format');
+            throw new ValidationException('Unsupported RRULE. Use hourly or weekly rule format', ['message_key' => 'validation.rrule']);
         }
 
         $nextRun = $this->nextRunAt($rrule, $timezone, new \DateTimeImmutable('now', new \DateTimeZone($timezone)));

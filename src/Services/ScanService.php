@@ -33,7 +33,7 @@ final class ScanService
     {
         $normalizedRootDomain = $this->normalizer->rootDomain($rootDomain);
         if ($normalizedRootDomain === '') {
-            throw new ValidationException('Invalid root domain');
+            throw new ValidationException('Invalid root domain', ['message_key' => 'validation.root_domain']);
         }
 
         $urls = [];
@@ -45,12 +45,12 @@ final class ScanService
         }
 
         if ($urls === []) {
-            throw new ValidationException('At least one valid URL is required');
+            throw new ValidationException('At least one valid URL is required', ['message_key' => 'validation.urls_required']);
         }
 
         $total = count($urls);
         if ($total > 500) {
-            throw new ValidationException('Maximum 500 URLs per scan');
+            throw new ValidationException('Maximum 500 URLs per scan', ['message_key' => 'validation.urls_limit']);
         }
 
         $correlationId = \BacklinkChecker\Support\Uuid::v4();

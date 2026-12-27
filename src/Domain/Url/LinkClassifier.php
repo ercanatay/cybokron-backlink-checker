@@ -15,7 +15,7 @@ final class LinkClassifier
             return LinkType::DOFOLLOW;
         }
 
-        $parts = preg_split('/\s+/', $value) ?: [];
+        $parts = preg_split('/[\s,]+/', $value) ?: [];
         if (in_array('sponsored', $parts, true)) {
             return LinkType::SPONSORED;
         }

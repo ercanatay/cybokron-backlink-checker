@@ -1,133 +1,208 @@
-<!doctype html>
-<html lang="<?= htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') ?>" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title><?= htmlspecialchars($t('scan.details'), ENT_QUOTES, 'UTF-8') ?> #<?= (int) $scan['id'] ?></title>
-  <style>
-    :root { --bg:#f8fafc; --panel:#fff; --text:#111827; --muted:#4b5563; --accent:#7c3aed; --border:#d1d5db; --ok:#166534; --danger:#b91c1c; }
-    * { box-sizing:border-box; }
-    body { margin:0; font-family:"IBM Plex Sans","Segoe UI",sans-serif; background:conic-gradient(from 200deg at top right,#e0f2fe,#f8fafc,#ede9fe); color:var(--text); }
-    header { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:16px 22px; border-bottom:1px solid var(--border); background:#fff; flex-wrap:wrap; }
-    .container { max-width:1300px; margin:0 auto; padding:20px; display:grid; gap:14px; }
-    .panel { background:#fff; border:1px solid var(--border); border-radius:14px; padding:14px; }
-    .meta { display:grid; grid-template-columns:repeat(5,minmax(120px,1fr)); gap:10px; }
-    .meta div { background:#f8fafc; border:1px solid #e5e7eb; border-radius:10px; padding:10px; }
-    form.filters { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; align-items:end; }
-    input, select, button { width:100%; padding:9px 10px; border-radius:10px; border:1px solid var(--border); font:inherit; }
-    button { cursor:pointer; background:var(--accent); color:#fff; border:none; font-weight:600; }
-    table { width:100%; border-collapse:collapse; font-size:.92rem; }
-    th, td { border-bottom:1px solid #e5e7eb; text-align:left; padding:8px; vertical-align:top; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .ok { color:var(--ok); }
-    .err { color:var(--danger); }
-    .tools { display:flex; gap:8px; flex-wrap:wrap; }
-    .tools a, .tools button { width:auto; text-decoration:none; border:1px solid var(--border); padding:8px 10px; border-radius:10px; color:#111827; background:#fff; }
-    .skip-link { position:absolute; left:-9999px; }
-    .skip-link:focus { left:12px; top:12px; background:#111827; color:#fff; padding:8px; border-radius:6px; z-index:10; }
-    @media (max-width: 1080px) { form.filters { grid-template-columns:1fr 1fr; } .meta { grid-template-columns:1fr 1fr; } }
-  </style>
-</head>
-<body>
-<a href="#main" class="skip-link"><?= htmlspecialchars($t('a11y.skip_to_content'), ENT_QUOTES, 'UTF-8') ?></a>
-<header>
-  <div>
-    <strong><?= htmlspecialchars($t('scan.details'), ENT_QUOTES, 'UTF-8') ?> #<?= (int) $scan['id'] ?></strong>
-    <div class="mono"><?= htmlspecialchars($project['name'], ENT_QUOTES, 'UTF-8') ?> / <?= htmlspecialchars($scan['root_domain'], ENT_QUOTES, 'UTF-8') ?></div>
-  </div>
-  <div class="tools">
-    <a href="/projects/<?= (int) $project['id'] ?>"><?= htmlspecialchars($t('nav.projects'), ENT_QUOTES, 'UTF-8') ?></a>
-    <a href="/scans/<?= (int) $scan['id'] ?>/export?format=csv"><?= htmlspecialchars($t('export.csv'), ENT_QUOTES, 'UTF-8') ?></a>
-    <a href="/scans/<?= (int) $scan['id'] ?>/export?format=txt"><?= htmlspecialchars($t('export.txt'), ENT_QUOTES, 'UTF-8') ?></a>
-    <a href="/scans/<?= (int) $scan['id'] ?>/export?format=xlsx"><?= htmlspecialchars($t('export.xlsx'), ENT_QUOTES, 'UTF-8') ?></a>
-    <a href="/scans/<?= (int) $scan['id'] ?>/export?format=json"><?= htmlspecialchars($t('export.json'), ENT_QUOTES, 'UTF-8') ?></a>
-    <?php if (!in_array($scan['status'], ['completed','failed','cancelled'], true)): ?>
-      <form method="post" action="/scans/<?= (int) $scan['id'] ?>/cancel">
-        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-        <button type="submit"><?= htmlspecialchars($t('scan.cancel'), ENT_QUOTES, 'UTF-8') ?></button>
-      </form>
-    <?php endif; ?>
-  </div>
-</header>
-<main id="main" class="container">
-  <?php if (!empty($flash)): ?><div class="flash <?= htmlspecialchars($flash['type'], ENT_QUOTES, 'UTF-8') ?>" role="status"><?= htmlspecialchars($flash['message'], ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
-  <section class="panel meta">
-    <div><strong><?= htmlspecialchars($t('scan.status'), ENT_QUOTES, 'UTF-8') ?></strong><br><?= htmlspecialchars($scan['status'], ENT_QUOTES, 'UTF-8') ?></div>
-    <div><strong><?= htmlspecialchars($t('scan.total_targets'), ENT_QUOTES, 'UTF-8') ?></strong><br><?= (int) $scan['total_targets'] ?></div>
-    <div><strong><?= htmlspecialchars($t('scan.processed_targets'), ENT_QUOTES, 'UTF-8') ?></strong><br><?= (int) $scan['processed_targets'] ?></div>
-    <div><strong><?= htmlspecialchars($t('scan.created_at'), ENT_QUOTES, 'UTF-8') ?></strong><br><?= htmlspecialchars((string) $scan['created_at'], ENT_QUOTES, 'UTF-8') ?></div>
-    <div><strong><?= htmlspecialchars($t('scan.finished_at'), ENT_QUOTES, 'UTF-8') ?></strong><br><?= htmlspecialchars((string) ($scan['finished_at'] ?? '-'), ENT_QUOTES, 'UTF-8') ?></div>
-  </section>
+<?php
 
-  <?php if (!empty($trend['has_previous'])): ?>
-    <section class="panel">
-      <strong><?= htmlspecialchars($t('scan.trend'), ENT_QUOTES, 'UTF-8') ?></strong>
-      <div>Previous scan: #<?= (int) $trend['previous_scan_id'] ?></div>
-      <div>Backlink delta: <?= (int) $trend['delta_backlinks'] ?></div>
-      <div>Average DA delta: <?= htmlspecialchars((string) $trend['delta_avg_da'], ENT_QUOTES, 'UTF-8') ?></div>
-    </section>
+use BacklinkChecker\Support\ResultFilters;
+
+/**
+ * @var array<string, mixed> $project
+ * @var array<string, mixed> $scan
+ * @var array<int, array<string, mixed>> $results Results that match $filters
+ * @var array<string, mixed> $trend ScanService::trendAgainstPrevious()
+ * @var array{status: string, link_type: string, search: string, sort: string} $filters
+ * @var array{type: string, message: string}|null $flash
+ */
+$id = (int) $scan['id'];
+$path = '/scans/' . $id;
+$status = (string) $scan['status'];
+$processed = (int) $scan['processed_targets'];
+$canCancel = in_array($status, ['queued', 'running'], true);
+// Sorting hides no result, so it is neither listed nor cleared with the filters.
+$activeFilters = array_diff_key(ResultFilters::active($filters), ['sort' => true]);
+$emptyHelp = match (true) {
+    $processed > 0 => $activeFilters !== [] ? 'scan.no_match_help' : null,
+    $status === 'queued' => 'scan.queued_help',
+    in_array($status, ['failed', 'cancelled'], true) => 'scan.none_help',
+    default => null,
+};
+$isSet = static fn (mixed $value): bool => $value !== null && $value !== '';
+$notAvailable = $partial('not_available');
+$options = static function (array $texts, string $selected) use ($e, $t): string {
+    $html = '';
+    foreach ($texts as $value => $label) {
+        $html .= '<option value="' . $e($value) . '"' . ($value === $selected ? ' selected' : '') . '>' . $e($t($label)) . '</option>';
+    }
+
+    return $html;
+};
+$delta = static function (int|float $value) use ($format, $partial): string {
+    $change = round($value, 1);
+    $direction = $change > 0 ? 'up' : ($change < 0 ? 'down' : '');
+
+    return '<span class="' . rtrim('delta ' . $direction) . '">' . ($direction !== '' ? $partial('icon', ['name' => 'arrow-' . $direction]) : '')
+        . '<span dir="ltr">' . $format->delta($value) . '</span></span>';
+};
+$noindex = static fn (mixed $value): string => (int) $value === 1
+    ? '<span class="badge warn">' . $e($t('common.yes')) . '</span>'
+    : $e($t('common.no'));
+// Column widths in percent; "num" columns are aligned to the end.
+$columns = [
+    'result.url' => [15.2, ''],
+    'result.final_url' => [17.8, ''],
+    'result.http_status' => [6, ''],
+    'result.noindex' => [7, ''],
+    'result.x_robots' => [7, ''],
+    'result.backlink' => [7, ''],
+    'result.link_type' => [8, ''],
+    'result.anchor' => [12, ''],
+    'result.da' => [5.5, ' class="num"'],
+    'result.pa' => [5.5, ' class="num"'],
+    'result.error' => [9, ''],
+];
+?>
+<?= $partial('head', ['title' => $t('scan.details') . ' #' . $id]) ?>
+<body class="app">
+<?= $partial('skip_link') ?>
+<?= $partial('topbar') ?>
+<main id="main" class="wrap">
+  <div class="pagehead">
+    <div>
+      <?= $partial('crumbs', ['items' => [['label' => $project['name'], 'href' => '/projects/' . (int) $project['id']], ['label' => '#' . $id]]]) ?>
+      <h1><?= $e($t('scan.details')) ?> <span dir="ltr">#<?= $id ?></span></h1>
+      <p class="sub"><span class="break"><bdi><?= $e($project['name']) ?></bdi></span><span class="mono break" dir="ltr"><?= $format->breakable($scan['root_domain']) ?></span></p>
+    </div>
+    <div class="headtools">
+      <div class="export" role="group" aria-labelledby="export-label">
+        <span class="lbl" id="export-label"><?= $e($t('scan.export')) ?></span>
+        <div class="export-set">
+          <?php foreach (['csv', 'txt', 'xlsx', 'json'] as $type): ?>
+            <a href="<?= $path ?>/export?format=<?= $type ?>"><?= $e($t('export.' . $type)) ?></a>
+          <?php endforeach; ?>
+        </div>
+      </div>
+      <?php if ($canCancel): ?>
+        <form method="post" action="<?= $path ?>/cancel" id="scan-cancel">
+          <input type="hidden" name="_csrf" value="<?= $e($csrfToken) ?>">
+          <button type="submit" class="btn danger" data-confirm="cancel-confirm"><?= $partial('icon', ['name' => 'ban']) ?><span data-label><?= $e($t('scan.cancel')) ?></span></button>
+        </form>
+      <?php endif; ?>
+    </div>
+  </div>
+
+  <?php if ($flash !== null): ?>
+    <?= $partial('flash', $flash) ?>
   <?php endif; ?>
 
-  <section class="panel">
-    <form method="get" class="filters">
-      <div><label for="filter-status"><?= htmlspecialchars($t('scan.filter_status'), ENT_QUOTES, 'UTF-8') ?></label><input id="filter-status" name="status" value="<?= htmlspecialchars($filters['status'], ENT_QUOTES, 'UTF-8') ?>"></div>
-      <div><label for="filter-link-type"><?= htmlspecialchars($t('scan.filter_link_type'), ENT_QUOTES, 'UTF-8') ?></label><input id="filter-link-type" name="link_type" value="<?= htmlspecialchars($filters['link_type'], ENT_QUOTES, 'UTF-8') ?>"></div>
-      <div><label for="filter-search"><?= htmlspecialchars($t('scan.filter_search'), ENT_QUOTES, 'UTF-8') ?></label><input id="filter-search" name="search" value="<?= htmlspecialchars($filters['search'], ENT_QUOTES, 'UTF-8') ?>"></div>
-      <div><label for="filter-sort"><?= htmlspecialchars($t('scan.sort'), ENT_QUOTES, 'UTF-8') ?></label>
-        <select id="filter-sort" name="sort">
-          <option value="id_desc" <?= $filters['sort'] === 'id_desc' ? 'selected' : '' ?>>Newest</option>
-          <option value="da_desc" <?= $filters['sort'] === 'da_desc' ? 'selected' : '' ?>>DA desc</option>
-          <option value="da_asc" <?= $filters['sort'] === 'da_asc' ? 'selected' : '' ?>>DA asc</option>
-          <option value="status_asc" <?= $filters['sort'] === 'status_asc' ? 'selected' : '' ?>>Status</option>
-        </select>
-      </div>
-      <button type="submit"><?= htmlspecialchars($t('common.search'), ENT_QUOTES, 'UTF-8') ?></button>
-    </form>
-  </section>
+  <div class="summary-pair">
+    <section class="panel pad">
+      <div class="panel-h"><h2><?= $e($t('scan.summary')) ?></h2></div>
+      <?php if ($status === 'failed'): ?>
+        <?= $partial('flash', ['type' => 'error', 'message' => $t('scan.failed_title'), 'detail' => $scan['error_summary'] ?: null, 'technical' => true]) ?>
+      <?php endif; ?>
+      <dl class="facts">
+        <div><dt><?= $e($t('scan.status')) ?></dt><dd><?= $partial('status_badge', ['status' => $status]) ?></dd></div>
+        <div><dt><?= $e($t('scan.total_targets')) ?></dt><dd class="big"><?= (int) $scan['total_targets'] ?></dd></div>
+        <div class="wide" style="grid-column:span 2"><dt><?= $e($t('scan.processed_targets')) ?></dt><dd><?= $partial('scan_progress', ['scan' => $scan]) ?></dd></div>
+        <div style="grid-column:span 2"><dt><?= $e($t('scan.created_at')) ?></dt><dd><?= $format->time($scan['created_at']) ?></dd></div>
+        <div style="grid-column:span 2"><dt><?= $e($t('scan.finished_at')) ?></dt><dd><?= $format->time($scan['finished_at']) ?: $notAvailable ?></dd></div>
+      </dl>
+    </section>
+    <?php // Without a saved result every value would look like a large drop. ?>
+    <?php if ($trend['has_previous'] && $trend['current_total'] > 0): ?>
+      <section class="panel pad">
+        <div class="panel-h"><h2><?= $e($t('scan.trend')) ?></h2></div>
+        <dl class="facts" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">
+          <div><dt><?= $e($t('scan.previous')) ?></dt><dd class="big"><a href="/scans/<?= (int) $trend['previous_scan_id'] ?>"><span dir="ltr">#<?= (int) $trend['previous_scan_id'] ?></span></a></dd></div>
+          <div><dt><?= $e($t('scan.delta_backlinks')) ?></dt><dd class="big"><?= $delta($trend['delta_backlinks']) ?></dd></div>
+          <div><dt><?= $e($t('scan.delta_avg_da')) ?></dt><dd class="big"><?= $delta($trend['delta_avg_da']) ?></dd></div>
+        </dl>
+      </section>
+    <?php endif; ?>
+  </div>
 
-  <section class="panel">
-    <?php if (empty($results)): ?>
-      <p><?= htmlspecialchars($t('scan.no_results'), ENT_QUOTES, 'UTF-8') ?></p>
+  <section class="panel pad">
+    <h2><?= $e($t('scan.results')) ?></h2>
+    <form method="get">
+      <div class="filters">
+        <div class="f">
+          <label for="filter-status"><?= $e($t('scan.filter_status')) ?></label>
+          <select id="filter-status" name="status"><?= $options(['' => 'scan.any_status'] + ResultFilters::STATUSES, $filters['status']) ?></select>
+        </div>
+        <div class="f">
+          <label for="filter-link-type"><?= $e($t('scan.filter_link_type')) ?></label>
+          <select id="filter-link-type" name="link_type"><?= $options(['' => 'scan.any_link_type'] + ResultFilters::LINK_TYPES, $filters['link_type']) ?></select>
+        </div>
+        <div class="f">
+          <label for="filter-search"><?= $e($t('scan.filter_search')) ?></label>
+          <input id="filter-search" name="search" type="search" value="<?= $e($filters['search']) ?>" dir="auto">
+        </div>
+        <div class="f">
+          <label for="filter-sort"><?= $e($t('scan.sort')) ?></label>
+          <select id="filter-sort" name="sort"><?= $options(ResultFilters::SORTS, $filters['sort']) ?></select>
+        </div>
+        <button type="submit" class="btn"><?= $e($t('common.search')) ?></button>
+      </div>
+    </form>
+    <?php if ($activeFilters !== []): ?>
+      <div class="active">
+        <span class="muted"><?= $e($t('scan.active_filters')) ?></span>
+        <?php foreach ($activeFilters as $field => $filter): ?>
+          <a href="<?= $e($path . ResultFilters::query($filters, [$field])) ?>" class="chip"<?= $filter['text'] === null ? ' style="padding-block:6px"' : '' ?>><?php if ($filter['text'] !== null): ?><?= $e($t($filter['text'])) ?><?php else: ?><bdi class="break"><?= $e($filter['value']) ?></bdi><?php endif; ?><?= $partial('icon', ['name' => 'cross']) ?><span class="sr"> <?= $e($t('scan.remove_filter')) ?></span></a>
+        <?php endforeach; ?>
+        <a href="<?= $e($path . ResultFilters::query($filters, array_keys($activeFilters))) ?>"><?= $e($t('scan.clear_filters')) ?></a>
+      </div>
+    <?php endif; ?>
+    <?php if ($results === []): ?>
+      <div class="empty"><p><?= $e($t('scan.no_results')) ?></p><?php if ($emptyHelp !== null): ?><p class="muted"><?= $e($t($emptyHelp)) ?></p><?php endif; ?></div>
     <?php else: ?>
-      <div style="overflow:auto;">
-        <table>
+      <p class="muted small tablet-only"><?= $e($t('scan.scroll_hint')) ?></p>
+      <div class="scroller tall" tabindex="0" role="region" aria-label="<?= $e($t('scan.results')) ?>">
+        <table class="tbl stack results">
+          <caption class="sr"><?= $e($t('scan.results')) ?></caption>
           <thead>
             <tr>
-              <th><?= htmlspecialchars($t('result.url'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.final_url'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.http_status'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.noindex'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.x_robots'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.backlink'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.link_type'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.anchor'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.da'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.pa'), ENT_QUOTES, 'UTF-8') ?></th>
-              <th><?= htmlspecialchars($t('result.error'), ENT_QUOTES, 'UTF-8') ?></th>
+              <?php foreach ($columns as $label => [$width, $class]): ?>
+                <th scope="col"<?= $class ?> style="width:<?= $width ?>%"><?= $e($t($label)) ?></th>
+              <?php endforeach; ?>
             </tr>
           </thead>
           <tbody>
-          <?php foreach ($results as $row): ?>
-            <tr>
-              <td class="mono"><a href="<?= htmlspecialchars($row['source_url'], ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener noreferrer"><?= htmlspecialchars($row['source_domain'], ENT_QUOTES, 'UTF-8') ?></a></td>
-              <td class="mono"><?= htmlspecialchars((string) $row['final_url'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars((string) $row['http_status'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= ((int) $row['robots_noindex']) === 1 ? htmlspecialchars($t('common.yes'), ENT_QUOTES, 'UTF-8') : htmlspecialchars($t('common.no'), ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= ((int) $row['x_robots_noindex']) === 1 ? htmlspecialchars($t('common.yes'), ENT_QUOTES, 'UTF-8') : htmlspecialchars($t('common.no'), ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= ((int) $row['backlink_found']) === 1 ? '<span class="ok">' . htmlspecialchars($t('common.yes'), ENT_QUOTES, 'UTF-8') . '</span>' : '<span class="err">' . htmlspecialchars($t('common.no'), ENT_QUOTES, 'UTF-8') . '</span>' ?></td>
-              <td><?= htmlspecialchars((string) $row['best_link_type'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars((string) ($row['anchor_text'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars((string) ($row['domain_authority'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars((string) ($row['page_authority'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars((string) ($row['error_message'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
-            </tr>
-          <?php endforeach; ?>
+            <?php foreach ($results as $row): ?>
+              <tr>
+                <td class="full lead" data-label="<?= $e($t('result.url')) ?>"><a href="<?= $e($row['source_url']) ?>" target="_blank" rel="noopener noreferrer"><span class="break" dir="ltr"><?= $format->breakable($row['source_domain'] ?: $row['source_url']) ?></span><?= $partial('icon', ['name' => 'external']) ?><span class="sr"> <?= $e($t('a11y.new_tab')) ?></span></a></td>
+                <td class="full" data-label="<?= $e($t('result.final_url')) ?>"><?php if ($isSet($row['final_url'])): ?><span class="mono break" dir="ltr"><?= $format->breakable($row['final_url']) ?></span><?php else: ?><?= $notAvailable ?><?php endif; ?></td>
+                <?php $httpStatus = (int) $row['http_status']; // 0 means that no response arrived ?>
+                <td data-label="<?= $e($t('result.http_status')) ?>"><?php if ($httpStatus >= 400): ?><strong style="color:var(--danger)"><?= $httpStatus ?></strong><?php else: ?><?= $httpStatus ?: $notAvailable ?><?php endif; ?></td>
+                <td data-label="<?= $e($t('result.noindex')) ?>"><?= $noindex($row['robots_noindex']) ?></td>
+                <td data-label="<?= $e($t('result.x_robots')) ?>"><?= $noindex($row['x_robots_noindex']) ?></td>
+                <td data-label="<?= $e($t('result.backlink')) ?>"><?php if ((int) $row['backlink_found'] === 1): ?><span class="badge yes"><?= $partial('icon', ['name' => 'check']) ?><?= $e($t('common.yes')) ?></span><?php else: ?><span class="badge no"><?= $partial('icon', ['name' => 'cross']) ?><?= $e($t('common.no')) ?></span><?php endif; ?></td>
+                <td data-label="<?= $e($t('result.link_type')) ?>"><?= $e($t(ResultFilters::LINK_TYPES[$row['best_link_type']] ?? $row['best_link_type'])) ?></td>
+                <td data-label="<?= $e($t('result.anchor')) ?>"><?php if ($isSet($row['anchor_text'])): ?><span class="break" dir="auto"><?= $format->breakable($row['anchor_text']) ?></span><?php else: ?><?= $notAvailable ?><?php endif; ?></td>
+                <td class="num" data-label="<?= $e($t('result.da')) ?>"><?= $isSet($row['domain_authority']) ? $format->number((float) $row['domain_authority']) : $notAvailable ?></td>
+                <td class="num" data-label="<?= $e($t('result.pa')) ?>"><?= $isSet($row['page_authority']) ? $format->number((float) $row['page_authority']) : $notAvailable ?></td>
+                <?php if ($isSet($row['error_message'])): // The minimum width keeps short words whole when a long host name may break anywhere ?>
+                  <td class="full" data-label="<?= $e($t('result.error')) ?>"><span class="break" style="display:inline-block;min-width:5.2em;color:var(--danger)" dir="ltr"><?= $format->breakable($row['error_message']) ?></span></td>
+                <?php else: ?>
+                  <td class="full none" data-label="<?= $e($t('result.error')) ?>"><?= $notAvailable ?></td>
+                <?php endif; ?>
+              </tr>
+            <?php endforeach; ?>
           </tbody>
         </table>
       </div>
     <?php endif; ?>
   </section>
 </main>
-<?php require __DIR__ . '/partials/form_submit_feedback.php'; ?>
+<?= $partial('foot') ?>
+<?php if ($canCancel): ?>
+  <?= $partial('confirm_dialog', [
+      'id' => 'cancel-confirm',
+      'formId' => 'scan-cancel',
+      'heading' => $t('scan.cancel_confirm_title', ['id' => $id]),
+      'body' => $t('scan.cancel_confirm_body', ['done' => $processed, 'total' => (int) $scan['total_targets']]),
+      'keepLabel' => $t('scan.keep'),
+      'confirmLabel' => $t('scan.cancel'),
+      'danger' => true,
+  ]) ?>
+<?php endif; ?>
+<?= $partial('form_submit_feedback') ?>
 </body>
 </html>

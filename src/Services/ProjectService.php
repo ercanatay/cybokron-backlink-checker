@@ -48,10 +48,10 @@ final class ProjectService
         $rootDomain = $this->normalizer->rootDomain($rootDomain);
 
         if ($name === '') {
-            throw new ValidationException('Project name is required');
+            throw new ValidationException('Project name is required', ['message_key' => 'validation.project_name_required']);
         }
         if ($rootDomain === '') {
-            throw new ValidationException('Valid root domain is required');
+            throw new ValidationException('Valid root domain is required', ['message_key' => 'validation.root_domain']);
         }
 
         $now = gmdate('c');
@@ -91,7 +91,7 @@ final class ProjectService
 
         $user = $this->db->fetchOne('SELECT id FROM users WHERE email = ?', [$email]);
         if ($user === null) {
-            throw new ValidationException('User email not found');
+            throw new ValidationException('User email not found', ['message_key' => 'validation.user_not_found']);
         }
 
         $this->db->execute(
@@ -113,7 +113,7 @@ final class ProjectService
     {
         $channel = strtolower(trim($channel));
         if (!in_array($channel, ['email', 'slack', 'webhook'], true)) {
-            throw new ValidationException('Invalid notification channel');
+            throw new ValidationException('Invalid notification channel', ['message_key' => 'validation.channel']);
         }
 
         $this->db->execute(

@@ -2,12 +2,27 @@
 
 Cybokron Backlink Checker is a modular PHP platform for backlink auditing at team scale. It includes asynchronous scans, RBAC, API access, scheduling, alerts, export pipelines, and 10-language localization (including Turkish).
 
+## Unreleased
+
+- Redesigned web interface for every page: light and dark theme from the system setting, phone and tablet layouts, right-to-left Arabic, and self-hosted fonts. All pages work without JavaScript.
+- Cancelling a scan and applying an update ask for confirmation first. Active result filters appear as removable links.
+- Web errors are shown as an error page in the user's language, and web messages are translated into all 10 locales. API responses are unchanged.
+- Fixed two access checks: a saved view needs access to its project, and an export can only be downloaded by members of its project.
+- The document root must be `public/`, because styles and fonts are served from `public/assets/`.
+- Fixed settings from `.env.example` that never reached the app (`MOZ_ACCESS_ID`, `MOZ_SECRET_KEY`, `SLACK_WEBHOOK_URL`, `SMTP_FROM`).
+- Real environment variables now take precedence over `.env`; the test suite no longer touches the development database.
+- Login and guest error pages follow `Accept-Language`, then `APP_DEFAULT_LOCALE`.
+- CSV/TXT exports are RFC 4180 compliant and free of PHP 8.4 deprecations.
+- Improved detection of `none` robots directives, repeated `X-Robots-Tag` headers, comma-separated `rel` values, and redirects.
+- Webhook retries report the real attempt number and failure reason.
+- Added `public/.htaccess` for Apache deployments.
+- Regression suite (`php tests/run.php`) passes on PHP 8.4.
+
 ## Latest Release (v2.1.7 - 2026-02-12)
 
 - Renamed product branding to **Cybokron Backlink Checker** across defaults, localization catalogs, architecture docs, and notification subjects.
 - Updated updater test fixtures to the renamed GitHub repository: `https://github.com/ercanatay/cybokron-backlink-checker`.
 - Aligned package metadata and default crawler user-agent with the new brand identity.
-- Re-ran local regression suite (`php tests/run.php`) with 47/47 passing tests on PHP 8.4.11.
 
 ## Release Snapshot (2026-02-12)
 
@@ -113,12 +128,13 @@ src/
   Providers/           # metrics provider adapters (Moz)
   Security/            # CSRF/token/password services
   Services/            # scan queue/export/schedule/notification logic
-templates/             # server-rendered UI
+templates/             # server-rendered UI (shared parts in partials/)
 resources/lang/        # 10 locale catalogs
 migrations/            # SQL schema
 bin/                   # operational CLI commands
 docs/                  # deep technical docs
 public/index.php       # web root entrypoint
+public/assets/         # stylesheet and self-hosted fonts
 index.php              # legacy compatibility shim
 ```
 
@@ -147,12 +163,12 @@ php bin/migrate.php
 4. Start local web server:
 
 ```bash
-php -S 127.0.0.1:8080 -t .
+php -S 127.0.0.1:8080 -t public
 ```
 
 5. Open:
 
-- `http://127.0.0.1:8080/index.php`
+- `http://127.0.0.1:8080/`
 
 6. Start background processes (separate terminals):
 
@@ -287,6 +303,8 @@ CI pipeline:
 - Lint + automated tests on push/pull request
 
 ## Key Environment Variables
+
+Variables already defined in the process environment take precedence over `.env`.
 
 - `APP_ENV`, `APP_DEBUG`, `APP_URL`, `APP_KEY`
 - `DB_PATH`

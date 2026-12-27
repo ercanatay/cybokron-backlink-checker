@@ -6,6 +6,10 @@ namespace BacklinkChecker\Config;
 
 final class EnvLoader
 {
+    /**
+     * Loads .env without overriding variables that are already defined, so real
+     * environment variables (container, process manager, tests) take precedence.
+     */
     public static function load(string $rootPath): void
     {
         $envFile = rtrim($rootPath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . '.env';
@@ -14,6 +18,7 @@ final class EnvLoader
         }
 
         $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+        $values = [];
         foreach ($lines as $line) {
             $trimmed = trim($line);
             if ($trimmed === '' || str_starts_with($trimmed, '#')) {
@@ -27,12 +32,23 @@ final class EnvLoader
             }
 
             $value = trim($value);
-            $value = self::stripQuotes($value);
+            $values[$key] = self::stripQuotes($value);
+        }
+
+        foreach ($values as $key => $value) {
+            if (self::isDefined($key)) {
+                continue;
+            }
 
             $_ENV[$key] = $value;
             $_SERVER[$key] = $value;
             putenv($key . '=' . $value);
         }
+    }
+
+    private static function isDefined(string $key): bool
+    {
+        return array_key_exists($key, $_ENV) || array_key_exists($key, $_SERVER) || getenv($key) !== false;
     }
 
     private static function stripQuotes(string $value): string

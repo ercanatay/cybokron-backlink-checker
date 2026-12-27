@@ -18,6 +18,29 @@ final class WebhookService
     }
 
     /**
+     * Delivers a queued `webhook.deliver` job. Returns null when the notification no longer exists.
+     *
+     * @param array<string, mixed> $job
+     * @param array<string, mixed> $jobPayload
+     * @return array{success: bool, status_code: int, response: string}|null
+     */
+    public function deliverJob(array $job, array $jobPayload): ?array
+    {
+        $notification = $this->db->fetchOne(
+            'SELECT * FROM notifications WHERE id = ?',
+            [(int) ($jobPayload['notification_id'] ?? 0)]
+        );
+        if ($notification === null) {
+            return null;
+        }
+
+        // The job row counts failed attempts; the payload is never rewritten on retry.
+        $attempt = (int) ($job['attempts'] ?? 0) + 1;
+
+        return $this->deliver($notification, is_array($jobPayload['payload'] ?? null) ? $jobPayload['payload'] : [], $attempt);
+    }
+
+    /**
      * @param array<string, mixed> $notification
      * @param array<string, mixed> $payload
      * @return array{success: bool, status_code: int, response: string}
@@ -46,6 +69,7 @@ final class WebhookService
             ]
         );
 
+        $responseText = $response['body'] !== '' ? $response['body'] : (string) ($response['error'] ?? '');
         $success = ($response['status'] ?? 0) >= 200 && ($response['status'] ?? 0) < 300;
 
         if ((int) ($notification['id'] ?? 0) > 0) {
@@ -60,7 +84,7 @@ final class WebhookService
                     (int) ($response['status'] ?? 0),
                     $attempt,
                     $success ? 1 : 0,
-                    substr((string) ($response['body'] ?? $response['error'] ?? ''), 0, 1000),
+                    substr($responseText, 0, 1000),
                     gmdate('c'),
                 ]
             );
@@ -69,7 +93,7 @@ final class WebhookService
         return [
             'success' => $success,
             'status_code' => (int) ($response['status'] ?? 0),
-            'response' => (string) ($response['body'] ?? ''),
+            'response' => $responseText,
         ];
     }
 }

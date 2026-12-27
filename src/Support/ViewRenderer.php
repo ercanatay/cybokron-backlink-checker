@@ -22,7 +22,13 @@ final class ViewRenderer
 
         extract($data, EXTR_SKIP);
         ob_start();
-        include $file;
+        try {
+            include $file;
+        } catch (\Throwable $e) {
+            // A half-built page must not reach the visitor in front of the error page.
+            ob_end_clean();
+            throw $e;
+        }
 
         return (string) ob_get_clean();
     }

@@ -10,7 +10,8 @@ Cybokron Backlink Checker is a modular PHP application using an SSR web UI plus 
 - `src/Domain`: enums + URL/link domain rules.
 - `src/Database`: PDO + migration engine.
 - `resources/lang`: ICU-compatible locale catalogs.
-- `templates`: SSR views.
+- `templates`: SSR views. `templates/partials` holds the shared page parts (head, header, messages, dialogs, icons, scripts).
+- `public/assets`: the only stylesheet (`bc.css`), font declarations and self-hosted fonts. There is no build step.
 
 ## Runtime components
 - Web process (`index.php` or `public/index.php`)

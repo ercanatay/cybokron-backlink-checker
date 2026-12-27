@@ -42,6 +42,14 @@ final class SessionManager
     }
 
     /**
+     * Locale of the signed-in user, or the one detected for the guest session.
+     */
+    public function locale(): string
+    {
+        return (string) ($this->user()['locale'] ?? $_SESSION['guest_locale'] ?? 'en-US');
+    }
+
+    /**
      * @param array<string, mixed> $user
      */
     public function login(array $user): void
