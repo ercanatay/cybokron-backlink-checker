@@ -50,10 +50,7 @@ final class BacklinkAnalyzerService
         }
 
         $headers = $response['headers'] ?? [];
-        $xRobots = strtolower((string) ($headers['x-robots-tag'] ?? ''));
-        if ($xRobots !== '' && str_contains($xRobots, 'noindex')) {
-            $result['x_robots_noindex'] = true;
-        }
+        $result['x_robots_noindex'] = $this->hasNoindexDirective((string) ($headers['x-robots-tag'] ?? ''));
 
         $html = (string) ($response['body'] ?? '');
         if (trim($html) === '') {
@@ -75,13 +72,15 @@ final class BacklinkAnalyzerService
 
         $xpath = new DOMXPath($dom);
 
-        $noindexMeta = $xpath->query(
-            "//meta[(translate(@name, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='robots' or "
-            . "translate(@name, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='googlebot') and "
-            . "contains(translate(@content, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'noindex')]"
+        $robotsMeta = $xpath->query(
+            "//meta[translate(@name, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='robots' or "
+            . "translate(@name, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')='googlebot']"
         );
-        if ($noindexMeta !== false && $noindexMeta->length > 0) {
-            $result['robots_noindex'] = true;
+        foreach ($robotsMeta ?: [] as $meta) {
+            if ($this->hasNoindexDirective($meta->getAttribute('content'))) {
+                $result['robots_noindex'] = true;
+                break;
+            }
         }
 
         $anchors = $xpath->query('//a[@href]');
@@ -143,6 +142,16 @@ final class BacklinkAnalyzerService
         }
 
         return $result;
+    }
+
+    /**
+     * `none` is shorthand for `noindex, nofollow`, but `max-image-preview:none` is unrelated.
+     */
+    private function hasNoindexDirective(string $directives): bool
+    {
+        $directives = (string) preg_replace('/max-image-preview\s*:\s*\w+/i', '', $directives);
+
+        return preg_match('/\b(?:noindex|none)\b/i', $directives) === 1;
     }
 
     private function extractHost(string $url): string

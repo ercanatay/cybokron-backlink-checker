@@ -9,8 +9,16 @@ use BacklinkChecker\Security\SsrfGuard;
 
 final class HttpClient
 {
-    public function __construct(private readonly Config $config)
+    /** @var callable(array<int, mixed>): array{raw: string|false, error: string, status: int, header_size: int} */
+    private $transport;
+
+    /**
+     * @param (callable(array<int, mixed>): array{raw: string|false, error: string, status: int, header_size: int})|null $transport
+     *        Receives the cURL options; defaults to a real cURL request.
+     */
+    public function __construct(private readonly Config $config, ?callable $transport = null)
     {
+        $this->transport = $transport ?? fn(array $options): array => $this->executeCurl($options);
     }
 
     /**
@@ -79,7 +87,6 @@ final class HttpClient
             ];
         }
 
-        $ch = curl_init();
         $body = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
         $headerLines = [
             'Content-Type: application/json',
@@ -90,7 +97,7 @@ final class HttpClient
             $headerLines[] = $key . ': ' . $value;
         }
 
-        curl_setopt_array($ch, [
+        $result = ($this->transport)([
             CURLOPT_URL => $url,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST => true,
@@ -103,11 +110,10 @@ final class HttpClient
             CURLOPT_HEADER => true,
         ]);
 
-        $raw = curl_exec($ch);
-        $error = curl_error($ch);
-        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
-        curl_close($ch);
+        $raw = $result['raw'];
+        $error = $result['error'];
+        $status = $result['status'];
+        $headerSize = $result['header_size'];
 
         if ($raw === false) {
             return ['ok' => false, 'status' => $status, 'headers' => [], 'body' => '', 'error' => $error ?: 'Unknown cURL error'];
@@ -142,9 +148,7 @@ final class HttpClient
             ];
         }
 
-        $ch = curl_init();
-
-        curl_setopt_array($ch, [
+        $result = ($this->transport)([
             CURLOPT_URL => $url,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
@@ -156,11 +160,10 @@ final class HttpClient
             CURLOPT_HEADER => true,
         ]);
 
-        $raw = curl_exec($ch);
-        $error = curl_error($ch);
-        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
-        curl_close($ch);
+        $raw = $result['raw'];
+        $error = $result['error'];
+        $status = $result['status'];
+        $headerSize = $result['header_size'];
 
         if ($raw === false) {
             return [
@@ -185,6 +188,27 @@ final class HttpClient
     }
 
     /**
+     * @param array<int, mixed> $options
+     * @return array{raw: string|false, error: string, status: int, header_size: int}
+     */
+    private function executeCurl(array $options): array
+    {
+        $ch = curl_init();
+        curl_setopt_array($ch, $options);
+
+        $raw = curl_exec($ch);
+        $result = [
+            'raw' => is_string($raw) ? $raw : false,
+            'error' => curl_error($ch),
+            'status' => (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE),
+            'header_size' => (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE),
+        ];
+        curl_close($ch);
+
+        return $result;
+    }
+
+    /**
      * @return array<string, string>
      */
     private function parseHeaders(string $headerBlock): array
@@ -197,7 +221,10 @@ final class HttpClient
             }
 
             [$k, $v] = explode(':', $line, 2);
-            $headers[strtolower(trim($k))] = trim($v);
+            $name = strtolower(trim($k));
+            $value = trim($v);
+            // X-Robots-Tag may be sent several times; every directive applies.
+            $headers[$name] = $name === 'x-robots-tag' && isset($headers[$name]) ? $headers[$name] . ', ' . $value : $value;
         }
 
         return $headers;
@@ -219,6 +246,14 @@ final class HttpClient
 
         if ($host === '') {
             return $location;
+        }
+
+        if (str_starts_with($location, '//')) {
+            return $scheme . ':' . $location;
+        }
+
+        if (isset($parts['port'])) {
+            $host .= ':' . $parts['port'];
         }
 
         if (str_starts_with($location, '/')) {
