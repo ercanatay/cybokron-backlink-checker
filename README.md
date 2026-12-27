@@ -2,9 +2,72 @@
 
 Cybokron Backlink Checker is a modular PHP platform for backlink auditing at team scale. It includes asynchronous scans, RBAC, API access, scheduling, alerts, export pipelines, and 10-language localization (including Turkish).
 
-Version 2.2.1 is a security release. The web interface from 2.2.0 stays the same: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
+Version 2.2.2 is a security release. The web interface from 2.2.0 stays the same: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
 
-## Latest Release (v2.2.1 - 2026-12-27)
+## Latest Release (v2.2.2 - 2026-12-28)
+
+This release closes the remaining points of the security review and fixes problems from a test in three browsers. All installations should update. Read the upgrade notes first.
+
+### Security
+
+- **Reverse proxy and host names**: `X-Forwarded-*` headers count only from `TRUSTED_PROXIES`, `APP_ALLOWED_HOSTS` can refuse other host names, and the HTTPS redirect uses the host of `APP_URL`. Responses over HTTPS carry HSTS.
+- **Webhooks**: every new webhook has a secret of its own. `X-Backlink-Signature-V2` covers time and delivery id, so receivers can refuse repeated requests.
+- **Content Security Policy**: `'unsafe-inline'` is gone, for scripts and styles.
+- **Login**: failed attempts are also limited per account, from all addresses together.
+- **Roles**: only editors and administrators create projects and test webhooks.
+- **Less to find out**: scans of other projects look like missing ones, and adding a member gives the same answer with and without an account.
+- **Audit log**: also covers failed logins, exceeded limits, settings, members, notifications, schedules, exports, API writes, command line tools and updates.
+- **Data**: the cleanup uses the days that were saved on the dashboard and also deletes old exports and backups. Database, logs, exports and backups are closed to other accounts of the server.
+- **Updater**: the database backup is complete and checked, and nothing is changed without it. A rollback restores code and database while the site is in use.
+- **Document root**: an `.htaccess` in the project folder keeps `.env`, data and code closed if Apache does not point to `public/`.
+- **CI**: actions are pinned to commits, and a new job builds and starts the Docker image, which runs as `www-data`.
+
+### Fixes
+
+- In Arabic, the external link icon in the scan results no longer covers the domain in Firefox and WebKit.
+- `HEAD` requests get the same status and headers as `GET` instead of 404.
+- An unchanged scan is exported once per hour and format instead of on every click.
+
+### Upgrade Notes
+
+- **Retention**: look at the days on the dashboard before the next `php bin/cleanup.php`. The value is used now, and old exports and backups are deleted too.
+- **HTTPS**: set `APP_URL` to the public address if `SECURITY_FORCE_HTTPS` is on. Set `SECURITY_HSTS_SECONDS=0` before the update if the site may go back to HTTP.
+- **Proxy**: `APP_TRUST_PROXY_HEADERS` now has an effect. List the proxy in `TRUSTED_PROXIES`.
+- **Webhooks**: existing ones keep working. `php bin/notification.php list` shows those that still use `WEBHOOK_SIGNING_SECRET`; `php bin/notification.php rotate-secret <id>` gives them their own.
+- **Roles**: accounts without the global role `editor` or `admin` cannot create projects any more. [Security](docs/SECURITY.md#roles-of-an-account) shows how to add a role.
+- **Worker**: restart it after the update. There is no new migration.
+- `APP_KEY` is not used by any version and can be deleted from `.env`.
+- The regression suite (`php tests/run.php`, 222 tests) passes on PHP 8.4.
+
+All details: [Security](docs/SECURITY.md#upgrade-notes-for-version-222).
+
+## Screenshots
+
+All screenshots use demo data.
+
+| Login | Dashboard |
+| --- | --- |
+| ![Login page](docs/screenshots/login.png) | ![Dashboard with projects and latest scans](docs/screenshots/dashboard.png) |
+| Sign in to the workspace | Projects, roles, and latest scans |
+
+| Project | Scan results |
+| --- | --- |
+| ![Project page with scan form and scan history](docs/screenshots/project.png) | ![Scan details with summary, trend, and results](docs/screenshots/scan.png) |
+| Queue scans, review history and schedules | Summary, trend, filters, exports, and results |
+
+### Dark Theme
+
+![Scan details in the dark theme](docs/screenshots/scan-dark.png)
+
+The dark theme follows the system setting.
+
+### Mobile
+
+| Dashboard | Scan results |
+| :---: | :---: |
+| <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> | <img src="docs/screenshots/mobile-scan.png" alt="Scan details on a phone" width="260"> |
+
+## Previous Release (v2.2.1 - 2026-12-27)
 
 This release closes weaknesses in sign-in, outbound requests, permissions, exports and the updater. All installations should update. Some behavior changes, so read the upgrade notes first.
 
@@ -40,45 +103,6 @@ This release closes weaknesses in sign-in, outbound requests, permissions, expor
 - The regression suite (`php tests/run.php`, 178 tests) passes on PHP 8.4.
 
 All details: [Security](docs/SECURITY.md).
-
-## Unreleased
-
-Security changes after 2.2.1. Read the [upgrade notes](docs/SECURITY.md#upgrade-notes-for-the-version-after-221) before the update.
-
-- **Reverse proxy**: `TRUSTED_PROXIES`, `APP_ALLOWED_HOSTS` and HSTS. The HTTPS redirect uses the host of `APP_URL`.
-- **Webhooks**: each one has its own secret, and `X-Backlink-Signature-V2` protects against repeated requests. `php bin/notification.php` lists and rotates secrets.
-- **Content Security Policy** without `'unsafe-inline'`.
-- **Permissions**: viewers cannot create projects or test webhooks. Scans of other projects look like missing ones.
-- **Login** is limited per account, and the audit log covers failed logins, settings, exports, API writes and command line tools.
-- **Data**: the cleanup uses the days from the dashboard and also deletes old exports and backups. Data files are closed to other accounts of the server.
-- **Updater**: checked database backup and a rollback that works while the site is in use.
-- `APP_KEY` is not used by any version and can be deleted from `.env`.
-
-## Screenshots
-
-All screenshots use demo data.
-
-| Login | Dashboard |
-| --- | --- |
-| ![Login page](docs/screenshots/login.png) | ![Dashboard with projects and latest scans](docs/screenshots/dashboard.png) |
-| Sign in to the workspace | Projects, roles, and latest scans |
-
-| Project | Scan results |
-| --- | --- |
-| ![Project page with scan form and scan history](docs/screenshots/project.png) | ![Scan details with summary, trend, and results](docs/screenshots/scan.png) |
-| Queue scans, review history and schedules | Summary, trend, filters, exports, and results |
-
-### Dark Theme
-
-![Scan details in the dark theme](docs/screenshots/scan-dark.png)
-
-The dark theme follows the system setting.
-
-### Mobile
-
-| Dashboard | Scan results |
-| :---: | :---: |
-| <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> | <img src="docs/screenshots/mobile-scan.png" alt="Scan details on a phone" width="260"> |
 
 ## Previous Release (v2.2.0 - 2026-12-27)
 

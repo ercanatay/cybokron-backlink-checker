@@ -6,6 +6,7 @@ Authentication:
 - Obtain bearer token via `POST /api/v1/auth/login`
 - Send `Authorization: Bearer <token>`
 - Scope-based access is enforced.
+- `HEAD` works for every `GET` endpoint and returns only status and headers.
 - The project role counts too: viewers can read, but not create or cancel scans, not add schedules and not test webhooks (`403`).
 - A scan of a project without membership is answered like a missing one (`404`).
 

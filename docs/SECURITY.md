@@ -1,11 +1,11 @@
 # Security
 
-## Upgrade notes for the version after 2.2.1
+## Upgrade notes for version 2.2.2
 
 An existing installation starts without any change to `.env`. Before the update, check these points:
 - **`SECURITY_FORCE_HTTPS=true`**: the redirect now goes to the host of `APP_URL`, no longer to the `Host` header. Set `APP_URL` to the public address.
 - **`APP_TRUST_PROXY_HEADERS=true`** had no effect before. Now it is used, for proxies in `TRUSTED_PROXIES` only. See [Reverse proxy](#reverse-proxy-and-host-names).
-- **Roles**: only accounts with the global role `admin` or `editor` create projects. An account without a role counts as a viewer. The first account of an installation is an `admin`.
+- **Roles**: only accounts with the global role `admin` or `editor` create projects. An account without a role counts as a viewer. The first account of an installation is an `admin`. See [Roles of an account](#roles-of-an-account).
 - **Integrations** that read `403` from `/api/v1/scans/{scanId}` for foreign scans now get `404`.
 
 What behaves differently:
@@ -18,7 +18,10 @@ What behaves differently:
 - **File modes**: database, logs, exports and backups are only readable by their owner, or by the group if it may already write. If the web server and the worker are different accounts, put both into one group and use the modes `0770` and `0660`.
 - **Content Security Policy**: `'unsafe-inline'` is gone. Changed templates cannot use `style` attributes or inline scripts.
 - **Document root**: the project folder now has an `.htaccess` that serves `public/` only. Another document root than `public/` is still not recommended.
+- **`HEAD`** requests are answered like `GET`, without the body. Before, they got 404.
 - **`X-Correlation-Id`** from a caller is used only if it has up to 64 letters, digits, dots, dashes or underscores.
+
+There is no new migration. Restart the worker after the update.
 
 ## Upgrade notes for version 2.2.1
 
@@ -80,6 +83,19 @@ Proxy settings from the environment are ignored. A server that can only reach th
 | Show or revoke API tokens | `php bin/user.php tokens <email>`, `php bin/user.php revoke-token <email> <id>` |
 
 The password is read from the terminal or STDIN, never from the arguments. Project admins remove members on the project page.
+
+### Roles of an account
+
+There is no command for global roles yet. This statement for `data/app.sqlite` lets an account create projects:
+
+```sql
+INSERT OR IGNORE INTO user_roles(user_id, role_id, created_at)
+SELECT u.id, r.id, datetime('now') FROM users u, roles r WHERE u.email = 'editor@example.com' AND r.name = 'editor';
+```
+
+It counts from the next request. `php bin/user.php list` shows the roles.
+
+### Login limits
 
 Failed logins are limited per address (`RATE_LIMIT_LOGIN_PER_15_MIN`) and per account. Someone who uses up the limit of an account blocks its logins for up to 15 minutes, except from addresses that signed in to it in the last 30 days.
 
