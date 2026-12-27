@@ -7,9 +7,13 @@ namespace BacklinkChecker\Services;
 use BacklinkChecker\Config\Config;
 use BacklinkChecker\Database\Database;
 use BacklinkChecker\Logging\JsonLogger;
+use BacklinkChecker\Support\PrivateFiles;
 
 final class UpdaterService
 {
+    /** Database backups, relative to the application folder. */
+    public const BACKUP_DIRECTORY = 'storage/updater/backups';
+
     private const CONFIG_KEY = 'updater.config';
     private const STATE_KEY = 'updater.state';
     private const STABLE_TAG_PATTERN = '/^v?\d+\.\d+\.\d+$/';
@@ -530,9 +534,7 @@ final class UpdaterService
     {
         $lockPath = $this->rootPath . '/storage/updater/update.lock';
         $dir = dirname($lockPath);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0775, true);
-        }
+        PrivateFiles::directory($dir);
 
         $fp = fopen($lockPath, 'c+');
         if ($fp === false) {
@@ -569,14 +571,12 @@ final class UpdaterService
 
         $this->db->pdo()->exec('PRAGMA wal_checkpoint(TRUNCATE)');
 
-        $backupDir = $this->rootPath . '/storage/updater/backups';
-        if (!is_dir($backupDir)) {
-            mkdir($backupDir, 0775, true);
-        }
+        $backupDir = $this->rootPath . '/' . self::BACKUP_DIRECTORY;
+        PrivateFiles::directory($backupDir);
 
         $backupPath = sprintf('%s/app.sqlite.%s.bak', $backupDir, gmdate('Ymd_His'));
 
-        if (!copy($dbPath, $backupPath)) {
+        if (!PrivateFiles::create(static fn (): bool => copy($dbPath, $backupPath))) {
             throw new \RuntimeException('database_backup_failed');
         }
 

@@ -46,6 +46,7 @@ use BacklinkChecker\Services\TelemetryService;
 use BacklinkChecker\Services\TokenAuthService;
 use BacklinkChecker\Services\UpdaterService;
 use BacklinkChecker\Services\WebhookService;
+use BacklinkChecker\Support\PrivateFiles;
 use BacklinkChecker\Support\ViewFormatter;
 use BacklinkChecker\Support\ViewRenderer;
 
@@ -76,6 +77,7 @@ final class App
         $this->config = Config::build($this->rootPath);
         date_default_timezone_set($this->config->string('APP_TIMEZONE', 'UTC'));
 
+        $this->restrictDataFolders();
         $this->logger = new JsonLogger($this->config->string('LOG_ABSOLUTE_PATH'));
         $this->db = new Database($this->config->string('DB_ABSOLUTE_PATH'));
 
@@ -122,6 +124,7 @@ final class App
         );
 
         $exports = new ExportService($this->db, $this->config);
+        $retention = new RetentionService($this->db, $this->config, $settings, $exports);
         $tokenService = new TokenService($this->db, $this->config->int('API_TOKEN_TTL_DAYS', 90));
         $this->tokenService = $tokenService;
         $tokenAuth = new TokenAuthService($tokenService, $auth);
@@ -166,7 +169,8 @@ final class App
             $csrf,
             $translator,
             $viewRenderer,
-            $updater
+            $updater,
+            $retention
         );
 
         $this->api = new ApiController(
@@ -191,7 +195,7 @@ final class App
         $this->queue = $queue;
         $this->scheduleService = $scheduleService;
         $this->webhookService = $webhookService;
-        $this->retentionService = new RetentionService($this->db, $this->config);
+        $this->retentionService = $retention;
         $this->updaterService = $updater;
         $this->translator = $translator;
     }
@@ -351,6 +355,24 @@ final class App
     public function updater(): UpdaterService
     {
         return $this->updaterService;
+    }
+
+    /**
+     * Folders outside of the application may belong to others, and the application folder itself has to stay readable.
+     */
+    private function restrictDataFolders(): void
+    {
+        $folders = [
+            dirname($this->config->string('DB_ABSOLUTE_PATH')),
+            dirname($this->config->string('LOG_ABSOLUTE_PATH')),
+            $this->config->string('EXPORT_ABSOLUTE_PATH'),
+            $this->rootPath . '/storage/updater',
+        ];
+        foreach ($folders as $folder) {
+            if (str_starts_with(rtrim($folder, '/'), $this->rootPath . '/')) {
+                PrivateFiles::restrict($folder);
+            }
+        }
     }
 
     private function registerRoutes(): void

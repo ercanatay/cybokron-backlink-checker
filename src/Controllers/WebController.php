@@ -18,6 +18,7 @@ use BacklinkChecker\Services\AuditService;
 use BacklinkChecker\Services\AuthService;
 use BacklinkChecker\Services\ExportService;
 use BacklinkChecker\Services\ProjectService;
+use BacklinkChecker\Services\RetentionService;
 use BacklinkChecker\Services\SavedViewService;
 use BacklinkChecker\Services\ScanService;
 use BacklinkChecker\Services\ScheduleService;
@@ -44,7 +45,8 @@ final class WebController
         private readonly Csrf $csrf,
         private readonly Translator $translator,
         private readonly ViewRenderer $views,
-        private readonly UpdaterService $updater
+        private readonly UpdaterService $updater,
+        private readonly RetentionService $retention
     ) {
     }
 
@@ -536,7 +538,7 @@ final class WebController
         // Locale is per-user; telemetry and retention are global (admin-only)
         $locale = $input->string('locale', 'en-US');
         $telemetryEnabled = isset($request->post['telemetry']) && $request->post['telemetry'] === '1';
-        $retentionDays = max(1, $input->int('retention_days', 90));
+        $retentionDays = $input->string('retention_days', (string) $this->retention->days());
 
         if (in_array($locale, $this->translator->supported(), true)) {
             $this->auth->updateLocale((int) $user['id'], $locale);
@@ -544,8 +546,16 @@ final class WebController
         }
 
         if (Authz::isAdmin($user)) {
+            // The cleanup deletes data by this number, so an empty or wrong field must not turn into "1 day".
+            $days = filter_var(trim($retentionDays), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 3650]]);
+            if ($days === false) {
+                $this->flash('error', $this->t('settings.retention_days') . ': ' . $this->t('settings.retention_hint'));
+
+                return Response::redirect('/dashboard');
+            }
+
             $this->settings->set('telemetry.enabled', ['enabled' => $telemetryEnabled]);
-            $this->settings->set('retention.days', ['days' => $retentionDays]);
+            $this->retention->setDays($days);
         }
 
         $this->flash('success', $this->t('settings.saved'));
@@ -615,7 +625,6 @@ final class WebController
         $isAdmin = Authz::isAdmin($user);
         $projects = $this->projects->listForUser((int) $user['id']);
         $telemetry = $this->settings->get('telemetry.enabled', ['enabled' => false]);
-        $retention = $this->settings->get('retention.days', ['days' => 90]);
 
         $page = $this->render('dashboard', [
             'projects' => $projects,
@@ -635,7 +644,7 @@ final class WebController
             ],
             'settingsForm' => [
                 'telemetry_enabled' => (bool) ($telemetry['enabled'] ?? false),
-                'retention_days' => max(1, (int) ($retention['days'] ?? 90)),
+                'retention_days' => $this->retention->days(),
             ],
             'isAdmin' => $isAdmin,
             'updater' => $isAdmin ? ['config' => $this->updater->config(), 'state' => $this->updater->state()] : null,
