@@ -550,7 +550,7 @@ final class WebController
     private function render(string $view, array $data = []): string
     {
         $user = $this->session->user();
-        $locale = (string) ($user['locale'] ?? 'en-US');
+        $locale = $this->session->locale();
         $isRtl = $this->translator->isRtl($locale);
 
         return $this->views->render($view, array_merge($data, [
@@ -566,15 +566,17 @@ final class WebController
 
     private function renderError(int $status, string $message): string
     {
+        $locale = $this->session->locale();
+
         return $this->views->render('error', [
             'status' => $status,
             'message' => $message,
             'csrfToken' => $this->csrf->token(),
             'user' => $this->session->user(),
-            'locale' => (string) (($this->session->user()['locale'] ?? 'en-US')),
+            'locale' => $locale,
             'supportedLocales' => $this->translator->supported(),
-            'isRtl' => $this->translator->isRtl((string) (($this->session->user()['locale'] ?? 'en-US'))),
-            't' => fn(string $key, array $params = []): string => $this->translator->trans($key, $params, (string) (($this->session->user()['locale'] ?? 'en-US'))),
+            'isRtl' => $this->translator->isRtl($locale),
+            't' => fn(string $key, array $params = []): string => $this->translator->trans($key, $params, $locale),
         ]);
     }
 
@@ -624,9 +626,7 @@ final class WebController
 
     private function t(string $key, array $params = []): string
     {
-        $locale = (string) (($this->session->user()['locale'] ?? 'en-US'));
-
-        return $this->translator->trans($key, $params, $locale);
+        return $this->translator->trans($key, $params, $this->session->locale());
     }
 
     /**

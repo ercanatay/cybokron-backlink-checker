@@ -27,7 +27,7 @@
 <body>
 <a href="#main" class="skip-link"><?= htmlspecialchars($t('a11y.skip_to_content'), ENT_QUOTES, 'UTF-8') ?></a>
 <main id="main">
-  <section class="card" aria-label="Login form">
+  <section class="card" aria-label="<?= htmlspecialchars($t('auth.login_title'), ENT_QUOTES, 'UTF-8') ?>">
     <h1><?= htmlspecialchars($t('auth.login_title'), ENT_QUOTES, 'UTF-8') ?></h1>
     <p><?= htmlspecialchars($t('app.name'), ENT_QUOTES, 'UTF-8') ?></p>
 
