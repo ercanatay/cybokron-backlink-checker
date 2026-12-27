@@ -48,6 +48,7 @@ final class Config
             'SCAN_USER_AGENT' => 'CybokronBacklinkCheckerBot/2.0',
             'QUEUE_BATCH_SIZE' => '5',
             'QUEUE_SLEEP_SECONDS' => '2',
+            'UPDATER_REQUIRE_SIGNED_TAGS' => 'false',
             'QUEUE_MAX_ATTEMPTS' => '3',
             'QUEUE_JOB_TIMEOUT_SECONDS' => '900',
             'RETENTION_DAYS' => '90',

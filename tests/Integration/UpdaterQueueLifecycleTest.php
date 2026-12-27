@@ -35,6 +35,7 @@ return static function (TestRunner $t): void {
         ]);
 
         $settings = new SettingsService($db);
+        $settings->set('updater.state', ['latest_version' => 'v2.1.0', 'latest_commit' => str_repeat('b', 40), 'update_available' => true]);
         $queue = new QueueService($db, $config);
         $fetcher = static fn(string $url): array => [
             'ok' => true,
@@ -100,7 +101,16 @@ return static function (TestRunner $t): void {
             if ($command === ['git', 'status', '--porcelain']) {
                 return $result(0, '');
             }
-            if ($command === ['git', 'pull', '--ff-only']) {
+            if ($command === ['git', 'fetch', '--tags', '--prune', 'origin']) {
+                return $result(0, '');
+            }
+            if ($command === ['git', 'rev-list', '-n', '1', 'v2.1.0']) {
+                return $result(0, str_repeat('b', 40) . "\n");
+            }
+            if ($command[1] === 'merge-base') {
+                return $result(1);
+            }
+            if ($command === ['git', 'merge', '--ff-only', str_repeat('b', 40)]) {
                 $head = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
                 return $result(0, 'Already up to date.');
             }
@@ -140,7 +150,16 @@ return static function (TestRunner $t): void {
             if ($command === ['git', 'status', '--porcelain']) {
                 return $result(0, '');
             }
-            if ($command === ['git', 'pull', '--ff-only']) {
+            if ($command === ['git', 'fetch', '--tags', '--prune', 'origin']) {
+                return $result(0, '');
+            }
+            if ($command === ['git', 'rev-list', '-n', '1', 'v2.1.0']) {
+                return $result(0, str_repeat('b', 40) . "\n");
+            }
+            if ($command[1] === 'merge-base') {
+                return $result(1);
+            }
+            if ($command === ['git', 'merge', '--ff-only', str_repeat('b', 40)]) {
                 $head = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
                 return $result(0, 'pulled');
             }

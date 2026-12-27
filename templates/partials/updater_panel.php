@@ -35,7 +35,7 @@ $runs = [
     <?php endforeach; ?>
     <dl class="facts">
       <div><dt><?= $e($t('updater.current_version')) ?></dt><dd class="mono" dir="ltr"><?= $current !== '' ? $e($current) : $partial('not_available') ?></dd></div>
-      <div><dt><?= $e($t('updater.latest_version')) ?></dt><dd class="mono" dir="ltr"><?= $latest !== '' ? $e($latest) : $partial('not_available') ?></dd></div>
+      <div><dt><?= $e($t('updater.latest_version')) ?></dt><dd class="mono" dir="ltr"><?= $latest !== '' ? $e($latest) : $partial('not_available') ?><?php if ($state['latest_commit'] !== ''): ?><br><span class="muted"><?= $e(substr($state['latest_commit'], 0, 12)) ?></span><?php endif; ?></dd></div>
       <div><dt><?= $e($t('updater.branch_commit')) ?></dt><dd class="mono break" dir="ltr"><?= $commit !== '' ? $e($commit) : $partial('not_available') ?></dd></div>
       <div><dt><?= $e($t('updater.interval_minutes')) ?></dt><dd><?= (int) $config['interval_minutes'] ?></dd></div>
       <?php foreach ($runs as $label => [$time, $status]): ?>
@@ -50,6 +50,7 @@ $runs = [
       </form>
       <form method="post" action="/settings/updater/apply" id="updater-apply">
         <input type="hidden" name="_csrf" value="<?= $e($csrfToken) ?>">
+        <input type="hidden" name="commit" value="<?= $e($state['latest_commit']) ?>">
         <button type="submit" class="btn<?= $state['update_available'] ? '' : ' quiet' ?>" data-confirm="updater-confirm"><?= $e($t('updater.apply_now')) ?></button>
       </form>
       <?php if ($state['latest_url'] !== ''): ?>

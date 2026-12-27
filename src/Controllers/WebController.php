@@ -581,7 +581,7 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
-        $jobId = $this->updater->enqueueApply('web');
+        $jobId = $this->updater->enqueueApply('web', $request->input()->string('commit'));
         if ($jobId === null) {
             $this->flash('error', $this->t('updater.job_pending'));
             return Response::redirect('/dashboard');

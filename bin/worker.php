@@ -83,7 +83,7 @@ while (true) {
         }
 
         if ((string) $job['type'] === 'updater.apply') {
-            $result = $app->updater()->runApply();
+            $result = $app->updater()->runApply((string) ($payload['commit'] ?? ''));
             $queue->complete((int) $job['id']);
             $logger->info('worker.updater.apply.completed', [
                 'job_id' => (int) $job['id'],

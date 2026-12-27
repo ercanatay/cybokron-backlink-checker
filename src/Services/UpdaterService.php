@@ -13,6 +13,7 @@ final class UpdaterService
     private const CONFIG_KEY = 'updater.config';
     private const STATE_KEY = 'updater.state';
     private const STABLE_TAG_PATTERN = '/^v?\d+\.\d+\.\d+$/';
+    private const COMMAND_TIMEOUT_SECONDS = 240;
 
     /** @var callable(array<int, string>, string): array{exit_code: int, stdout: string, stderr: string} */
     private $commandRunner;
@@ -84,13 +85,16 @@ final class UpdaterService
         return $jobId;
     }
 
-    public function enqueueApply(string $trigger = 'manual'): ?int
+    /**
+     * @param string $commit Commit of the release that the administrator saw and confirmed
+     */
+    public function enqueueApply(string $trigger, string $commit): ?int
     {
         if ($this->hasPendingJobs()) {
             return null;
         }
 
-        $jobId = $this->queue->enqueue('updater.apply', ['trigger' => $trigger]);
+        $jobId = $this->queue->enqueue('updater.apply', ['trigger' => $trigger, 'commit' => $commit]);
         $this->writeState(['last_job_id' => $jobId]);
 
         return $jobId;
@@ -180,6 +184,7 @@ final class UpdaterService
 
             $state = $this->writeState(array_merge($repoState, [
                 'latest_version' => $tag,
+                'latest_commit' => $latestCommit,
                 'latest_url' => (string) ($release['html_url'] ?? ''),
                 'update_available' => $status === 'update_available',
                 'last_checked_at' => $now,
@@ -211,9 +216,12 @@ final class UpdaterService
     }
 
     /**
+     * Installs exactly the release commit that the last check found, never the tip of a branch.
+     *
+     * @param string|null $approvedCommit Commit that was confirmed on the dashboard; null (command line) accepts the last check
      * @return array{ok: bool, status: string, state: array<string, mixed>, error: string|null, backup_path: string|null}
      */
-    public function runApply(): array
+    public function runApply(?string $approvedCommit = null): array
     {
         $now = gmdate('c');
         $this->logger->info('updater.apply.started', ['time' => $now]);
@@ -245,22 +253,32 @@ final class UpdaterService
             $preCommit = (string) $preState['current_commit'];
 
             $dirty = trim($this->expectSuccess($this->runAllowedCommand('git_status_porcelain'), 'git_status_porcelain')['stdout']);
-            if ($dirty !== '') {
+            $refusal = $dirty !== '' ? 'dirty_repo' : null;
+            $target = '';
+            if ($refusal === null) {
+                try {
+                    $target = $this->verifiedReleaseCommit($preCommit, $approvedCommit);
+                } catch (\RuntimeException $e) {
+                    $refusal = $e->getMessage();
+                }
+            }
+            if ($refusal !== null) {
+                // Nothing was changed yet, so there is nothing to roll back.
                 $state = $this->writeState(array_merge($preState, [
                     'last_apply_at' => $now,
                     'last_apply_status' => 'failed',
-                    'last_apply_error' => 'dirty_repo',
+                    'last_apply_error' => $refusal,
                     'rollback_performed' => false,
                     'restart_required' => false,
                 ]));
 
-                $this->logger->warning('updater.apply.failed', ['error' => 'dirty_repo']);
+                $this->logger->warning('updater.apply.failed', ['error' => $refusal]);
 
                 return [
                     'ok' => false,
                     'status' => 'failed',
                     'state' => $state,
-                    'error' => 'dirty_repo',
+                    'error' => $refusal,
                     'backup_path' => null,
                 ];
             }
@@ -268,7 +286,10 @@ final class UpdaterService
             $backupPath = $this->backupDatabase();
 
             $composerBefore = $this->fileHash($this->rootPath . '/composer.lock');
-            $this->expectSuccess($this->runAllowedCommand('git_pull_ff_only'), 'git_pull_ff_only');
+            $this->expectSuccess($this->runAllowedCommand('git_merge_ff_only', ['commit' => $target]), 'git_merge_ff_only');
+            if ($this->currentRepositoryState()['current_commit'] !== $target) {
+                throw new \RuntimeException('installed_commit_differs');
+            }
             $composerAfter = $this->fileHash($this->rootPath . '/composer.lock');
 
             if ($composerBefore !== $composerAfter && $composerAfter !== null) {
@@ -352,6 +373,38 @@ final class UpdaterService
         } finally {
             $this->releaseLock($lock);
         }
+    }
+
+    /**
+     * Compares three sources: the last check, the confirmation, and the tag as the remote has it now.
+     *
+     * @throws \RuntimeException with the reason if the release must not be installed
+     */
+    private function verifiedReleaseCommit(string $headCommit, ?string $approvedCommit): string
+    {
+        $release = $this->normalizeState($this->settings->get(self::STATE_KEY, []));
+        if (!$release['update_available'] || $release['latest_version'] === '' || $release['latest_commit'] === '') {
+            throw new \RuntimeException('no_release_to_apply');
+        }
+        if ($approvedCommit !== null && !hash_equals($release['latest_commit'], $approvedCommit)) {
+            throw new \RuntimeException('release_changed_since_confirmation');
+        }
+
+        // Git refuses to replace a local tag, so a tag that was moved on the remote already fails here.
+        $this->expectSuccess($this->runAllowedCommand('git_fetch_tags'), 'git_fetch_tags');
+        $tag = ['tag' => $release['latest_version']];
+        $commit = trim($this->expectSuccess($this->runAllowedCommand('git_rev_list_tag', $tag), 'git_rev_list_tag')['stdout']);
+        if ($commit !== $release['latest_commit']) {
+            throw new \RuntimeException('release_tag_moved');
+        }
+        if ($this->config->bool('UPDATER_REQUIRE_SIGNED_TAGS', false)) {
+            $this->expectSuccess($this->runAllowedCommand('git_verify_tag', $tag), 'git_verify_tag');
+        }
+        if ($this->compareCommits($headCommit, $commit) !== 'diverged') {
+            throw new \RuntimeException('no_release_to_apply');
+        }
+
+        return $commit;
     }
 
     /**
@@ -572,6 +625,7 @@ final class UpdaterService
             'current_commit' => (string) ($value['current_commit'] ?? ''),
             'current_branch' => (string) ($value['current_branch'] ?? ''),
             'latest_version' => (string) ($value['latest_version'] ?? ''),
+            'latest_commit' => (string) ($value['latest_commit'] ?? ''),
             'latest_url' => (string) ($value['latest_url'] ?? ''),
             'update_available' => (bool) ($value['update_available'] ?? false),
             'last_checked_at' => (string) ($value['last_checked_at'] ?? ''),
@@ -623,7 +677,8 @@ final class UpdaterService
             'git_rev_parse_head' => ['git', 'rev-parse', 'HEAD'],
             'git_current_branch' => ['git', 'rev-parse', '--abbrev-ref', 'HEAD'],
             'git_status_porcelain' => ['git', 'status', '--porcelain'],
-            'git_pull_ff_only' => ['git', 'pull', '--ff-only'],
+            'git_merge_ff_only' => ['git', 'merge', '--ff-only', $this->safeCommit($context['commit'] ?? '')],
+            'git_verify_tag' => ['git', 'verify-tag', $this->safeTag($context['tag'] ?? '')],
             'git_tag_points_at_head' => ['git', 'tag', '--points-at', 'HEAD'],
             'git_describe_latest_tag' => ['git', 'describe', '--tags', '--abbrev=0'],
             'git_origin_url' => ['git', 'remote', 'get-url', 'origin'],
@@ -708,16 +763,20 @@ final class UpdaterService
      */
     private function executeCommand(array $command, string $cwd): array
     {
-        $pipes = [];
+        // Files instead of pipes: a full pipe would stop the command while we wait for the other one.
+        $stdout = tmpfile();
+        $stderr = tmpfile();
+        if ($stdout === false || $stderr === false) {
+            throw new \RuntimeException('process_start_failed');
+        }
+
         $process = proc_open(
             $command,
-            [
-                1 => ['pipe', 'w'],
-                2 => ['pipe', 'w'],
-            ],
+            [['file', '/dev/null', 'r'], $stdout, $stderr],
             $pipes,
             $cwd,
-            null,
+            // Without a terminal, a password prompt would wait forever.
+            ['GIT_TERMINAL_PROMPT' => '0'] + getenv(),
             ['bypass_shell' => true]
         );
 
@@ -725,18 +784,22 @@ final class UpdaterService
             throw new \RuntimeException('process_start_failed');
         }
 
-        $stdout = stream_get_contents($pipes[1]);
-        $stderr = stream_get_contents($pipes[2]);
-
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-
-        $exitCode = proc_close($process);
+        $deadline = hrtime(true) + self::COMMAND_TIMEOUT_SECONDS * 1_000_000_000;
+        while (($status = proc_get_status($process))['running']) {
+            if (hrtime(true) > $deadline) {
+                proc_terminate($process, 9);
+                proc_close($process);
+                throw new \RuntimeException('command_timeout: ' . $command[0] . ' ' . ($command[1] ?? ''));
+            }
+            usleep(20_000);
+        }
+        proc_close($process);
 
         return [
-            'exit_code' => is_int($exitCode) ? $exitCode : 1,
-            'stdout' => is_string($stdout) ? $stdout : '',
-            'stderr' => is_string($stderr) ? $stderr : '',
+            'exit_code' => (int) $status['exitcode'],
+            // Read by name: the command moved the position of the shared file handles.
+            'stdout' => (string) file_get_contents(stream_get_meta_data($stdout)['uri']),
+            'stderr' => (string) file_get_contents(stream_get_meta_data($stderr)['uri']),
         ];
     }
 
