@@ -1,0 +1,19 @@
+# Secrets and data must never become part of an image.
+**/.env
+**/.env.*
+!.env.example
+data
+storage
+.git
+.github
+.jules
+**/.DS_Store
+**/*.log
+**/*.sqlite*
+Backup
+docs
+tests
+vendor
+Dockerfile
+docker-compose*.yml
+.dockerignore
