@@ -256,7 +256,7 @@ return static function (TestRunner $t): void {
         $closed = [$project()[0], $scan(5, 'running', 4, 0)];
         foreach ([['/scans/5', 'GET'], ['/scans/5/export?format=csv', 'GET'], ['/scans/5/cancel', 'POST']] as [$path, $method]) {
             $response = $request($path, ['method' => $method, 'session' => $user(), 'sql' => $closed, 'query' => 'SELECT status FROM scans']);
-            $t->assertSame(403, $response['status'], $path);
+            $t->assertSame(404, $response['status'], $path);
             $t->assertSame([['status' => 'running']], $response['rows'], $path);
         }
         $t->assertSame(404, $request('/scans/99', ['session' => $user()])['status']);

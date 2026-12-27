@@ -179,14 +179,11 @@ final class ApiController
         $user = $this->requireTokenUser($request, ['scans:read']);
         $scanId = (int) ($params['scanId'] ?? 0);
 
+        // The same answer for a missing scan and one of another project: ids are counted up, so the difference would tell what exists.
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
             return $this->error('not_found', 'Scan not found', 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return $this->error('forbidden', 'Project access denied', 403);
         }
 
         return Response::json(['scan' => $scan]);
@@ -200,14 +197,11 @@ final class ApiController
         $user = $this->requireTokenUser($request, ['scans:read']);
         $scanId = (int) ($params['scanId'] ?? 0);
 
+        // The same answer for a missing scan and one of another project: ids are counted up, so the difference would tell what exists.
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
             return $this->error('not_found', 'Scan not found', 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return $this->error('forbidden', 'Project access denied', 403);
         }
 
         $query = $request->queryInput();
@@ -231,14 +225,11 @@ final class ApiController
         $user = $this->requireTokenUser($request, ['scans:write']);
         $scanId = (int) ($params['scanId'] ?? 0);
 
+        // The same answer for a missing scan and one of another project: ids are counted up, so the difference would tell what exists.
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
             return $this->error('not_found', 'Scan not found', 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return $this->error('forbidden', 'Project access denied', 403);
         }
         if (!Authz::canEditProject($project, $user)) {
             return $this->error('forbidden', 'Your project role is read-only', 403);

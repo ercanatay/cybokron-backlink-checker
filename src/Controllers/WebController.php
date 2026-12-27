@@ -339,13 +339,10 @@ final class WebController
         $user = $this->requireUser();
         $scanId = (int) ($params['id'] ?? 0);
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
+            // The same page for a scan of another project: ids are counted up, so the difference would tell what exists.
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
         // Blank text and "0" do not filter the results, so the page must not show them as filters in use.
@@ -381,13 +378,10 @@ final class WebController
 
         $scanId = (int) ($params['id'] ?? 0);
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
+            // The same page for a scan of another project: ids are counted up, so the difference would tell what exists.
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
         if (!Authz::canEditProject($project, $user)) {
@@ -412,13 +406,10 @@ final class WebController
         $format = strtolower($request->queryInput()->string('format', 'csv'));
 
         $scan = $this->scans->findScan($scanId);
-        if ($scan === null) {
+        $project = $scan === null ? null : $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
+        if ($scan === null || $project === null) {
+            // The same page for a scan of another project: ids are counted up, so the difference would tell what exists.
             return Response::html($this->renderError(404, $this->t('errors.not_found')), 404);
-        }
-
-        $project = $this->projects->findForUser((int) $scan['project_id'], (int) $user['id']);
-        if ($project === null) {
-            return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
         try {
