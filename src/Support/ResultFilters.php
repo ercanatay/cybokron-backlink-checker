@@ -62,4 +62,20 @@ final class ResultFilters
 
         return $active;
     }
+
+    /**
+     * Query string of the result list without the fields in $remove. Empty for the default list.
+     *
+     * @param array<string, mixed> $filters
+     * @param array<int, string> $remove
+     */
+    public static function query(array $filters, array $remove = []): string
+    {
+        $values = array_map(
+            static fn (array $filter): string => $filter['value'],
+            array_diff_key(self::active($filters), array_flip($remove))
+        );
+
+        return $values === [] ? '' : '?' . http_build_query($values);
+    }
 }

@@ -25,9 +25,10 @@ if ($input['csrf']) {
 foreach ($input['sql'] as $sql) {
     $app->db()->execute($sql);
 }
+parse_str((string) parse_url($input['path'], PHP_URL_QUERY), $query);
 $app->run(new Request(
     $input['server'] + ['REQUEST_METHOD' => $input['method'], 'REQUEST_URI' => $input['path'], 'REMOTE_ADDR' => '127.0.0.1', 'HTTP_HOST' => 'localhost'],
-    [],
+    $query,
     $post,
     [],
     ''

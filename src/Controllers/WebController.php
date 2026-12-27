@@ -22,6 +22,7 @@ use BacklinkChecker\Services\ScanService;
 use BacklinkChecker\Services\ScheduleService;
 use BacklinkChecker\Services\SettingsService;
 use BacklinkChecker\Services\UpdaterService;
+use BacklinkChecker\Support\ResultFilters;
 use BacklinkChecker\Support\ViewFormatter;
 use BacklinkChecker\Support\ViewRenderer;
 
@@ -280,11 +281,13 @@ final class WebController
             return Response::html($this->renderError(403, $this->t('errors.forbidden')), 403);
         }
 
+        // Blank text and "0" do not filter the results, so the page must not show them as filters in use.
+        $filter = static fn (string $name): string => is_string($request->query[$name] ?? null) ? (trim($request->query[$name]) ?: '') : '';
         $filters = [
-            'status' => (string) ($request->query['status'] ?? ''),
-            'link_type' => (string) ($request->query['link_type'] ?? ''),
-            'search' => (string) ($request->query['search'] ?? ''),
-            'sort' => (string) ($request->query['sort'] ?? 'id_desc'),
+            'status' => $filter('status'),
+            'link_type' => $filter('link_type'),
+            'search' => $filter('search'),
+            'sort' => $filter('sort') ?: ResultFilters::DEFAULT_SORT,
         ];
 
         $results = $this->scans->results($scanId, $filters);
