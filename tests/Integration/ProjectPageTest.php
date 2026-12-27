@@ -174,4 +174,17 @@ return static function (TestRunner $t): void {
         $page = $request('/projects/7', ['session' => $saved['session'], 'sql' => $project('admin')]);
         $t->assertTrue(str_contains($page['body'], 'Saved view added') && !str_contains($page['body'], 'aria-invalid'));
     });
+
+    $t->test('only editors see complete notification addresses', static function () use ($t, $request): void {
+        $session = ['user' => ['id' => 1, 'email' => 'a@example.com', 'display_name' => 'A', 'locale' => 'en-US', 'roles' => []]];
+        foreach (['viewer' => false, 'editor' => true, 'admin' => true] as $role => $complete) {
+            $body = str_replace('<wbr>', '', $request('/projects/7', ['session' => $session, 'sql' => [
+                "INSERT INTO projects(id, name, root_domain, created_by, created_at, updated_at) VALUES (7, 'P', 'example.com', 1, '2026-01-01', '2026-01-01')",
+                "INSERT INTO project_members(project_id, user_id, role, created_at) VALUES (7, 1, '{$role}', '2026-01-01')",
+                "INSERT INTO notifications(project_id, event_type, channel, destination, secret, created_by, created_at, updated_at) VALUES (7, 'scan.completed', 'slack', 'https://hooks.slack.com/services/T0/B0/token', 'signing-secret', 1, '2026-01-01', '2026-01-01'), (7, 'scan.completed', 'email', 'private.person@example.org', NULL, 1, '2026-01-01', '2026-01-01')",
+            ]])['body']);
+            $t->assertSame([$complete, $complete], [str_contains($body, '/services/T0/B0/token'), str_contains($body, 'private.person')], $role);
+            $t->assertTrue(str_contains($body, 'hooks.slack.com') && str_contains($body, '@example.org') && !str_contains($body, 'signing-secret'), $role);
+        }
+    });
 };

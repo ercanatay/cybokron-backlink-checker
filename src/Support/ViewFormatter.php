@@ -45,6 +45,21 @@ final class ViewFormatter
     }
 
     /**
+     * Where a notification goes, without the part that lets a reader use the address: the path of a Slack or webhook
+     * URL works like a password.
+     */
+    public static function maskDestination(string $destination): string
+    {
+        $host = parse_url($destination, PHP_URL_HOST);
+        if (is_string($host) && $host !== '') {
+            return $host . '/…';
+        }
+        $at = strrpos($destination, '@');
+
+        return $at === false ? '…' : '…' . substr($destination, $at);
+    }
+
+    /**
      * HTML: address, email or RRULE that wraps after "/ ? & ; @" and before a dot instead of inside a word.
      */
     public static function breakable(string $value): string

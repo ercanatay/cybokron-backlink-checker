@@ -1,6 +1,7 @@
 <?php
 
 use BacklinkChecker\Support\ResultFilters;
+use BacklinkChecker\Support\ViewFormatter;
 
 /**
  * @var array<string, mixed> $project
@@ -279,7 +280,7 @@ $filterTags = static function (string $json) use ($t): array {
               <?php foreach ($notifications as $notification): ?>
                 <tr>
                   <td class="full" data-label="<?= $e($t('notification.channel')) ?>"><span class="tag"><?= $e($t('channel.' . $notification['channel'])) ?></span></td>
-                  <td class="full" data-label="<?= $e($t('notification.destination')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($notification['destination']) ?></span></td>
+                  <td class="full" data-label="<?= $e($t('notification.destination')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($canEdit ? $notification['destination'] : ViewFormatter::maskDestination($notification['destination'])) ?></span></td>
                 </tr>
               <?php endforeach; ?>
             </tbody>
