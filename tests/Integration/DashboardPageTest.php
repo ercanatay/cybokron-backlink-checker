@@ -100,12 +100,13 @@ return static function (TestRunner $t): void {
 
     $t->test('dashboard lists projects and scans in the user locale', static function () use ($request, $contains, $user, $data): void {
         $contains($request('/dashboard', ['session' => $user([]), 'sql' => $data]), [
-            "Welcome back, \u{2068}Ada &lt;A&gt;\u{2069}.",
-            '<bdi>Acme &lt;Inc.&gt;</bdi></strong>',
+            // "break" lets a long name without spaces wrap inside the page.
+            "<p class=\"muted break\">Welcome back, \u{2068}Ada &lt;A&gt;\u{2069}.",
+            '<strong class="break"><bdi>Acme &lt;Inc.&gt;</bdi></strong>',
             'www<wbr>.example<wbr>.com',
             '<th scope="col" style="width:14%">Role</th>',
             '<span class="tag role">Editor</span>',
-            "The last 10 scans in \u{2068}Acme &lt;Inc.&gt;\u{2069}.",
+            "<p class=\"muted small break\">The last 10 scans in \u{2068}Acme &lt;Inc.&gt;\u{2069}.",
             '<span class="badge running">',
             '<progress max="500" value="312" aria-label="Processed">',
             '<progress max="250" value="90" class="stopped" aria-label="Processed">',

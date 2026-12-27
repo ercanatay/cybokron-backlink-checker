@@ -21,7 +21,7 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
   <div class="pagehead">
     <div>
       <h1><?= $e($t('dashboard.title')) ?></h1>
-      <p class="muted"><?= $e($t('dashboard.welcome', ['name' => $format->isolate((string) ($user['display_name'] ?? ''))])) ?></p>
+      <p class="muted break"><?= $e($t('dashboard.welcome', ['name' => $format->isolate((string) ($user['display_name'] ?? ''))])) ?></p>
     </div>
     <nav class="secnav" aria-label="<?= $e($t('nav.on_this_page')) ?>">
       <a href="#projects"><?= $e($t('nav.projects')) ?></a>
@@ -68,7 +68,7 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
           <tbody>
             <?php foreach ($projects as $project): ?>
               <tr>
-                <td class="full" data-label="<?= $e($t('project.name')) ?>"><strong><bdi><?= $e($project['name']) ?></bdi></strong></td>
+                <td class="full" data-label="<?= $e($t('project.name')) ?>"><strong class="break"><bdi><?= $e($project['name']) ?></bdi></strong></td>
                 <td data-label="<?= $e($t('project.root_domain')) ?>"><span class="mono break" dir="ltr"><?= $format->breakable($project['root_domain']) ?></span></td>
                 <td data-label="<?= $e($t('project.role')) ?>"><span class="tag role"><?= $e($t('role.' . $project['membership_role'])) ?></span></td>
                 <td class="act full" data-label="<?= $e($t('common.actions')) ?>"><a href="/projects/<?= (int) $project['id'] ?>"><?= $e($t('project.open')) ?><span class="sr"> <bdi><?= $e($project['name']) ?></bdi></span></a></td>
@@ -109,7 +109,7 @@ $invalid = static fn (string $field): string => $errorField === $field ? ' aria-
     <div class="panel-h">
       <h2><?= $e($t('dashboard.latest_scans')) ?></h2>
       <?php if ($projects !== []): ?>
-        <p class="muted small"><?= $e($t('dashboard.latest_scans_scope', ['project' => $format->isolate($projects[0]['name'])])) ?></p>
+        <p class="muted small break"><?= $e($t('dashboard.latest_scans_scope', ['project' => $format->isolate($projects[0]['name'])])) ?></p>
       <?php endif; ?>
     </div>
     <?php if ($latestScans === []): ?>
