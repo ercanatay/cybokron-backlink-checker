@@ -58,6 +58,7 @@ final class Config
             'RETENTION_DAYS' => '90',
             'TELEMETRY_ENABLED' => 'false',
             'WEBHOOK_SIGNING_SECRET' => '',
+            'WEBHOOK_LEGACY_SIGNATURE' => 'false',
             'SLACK_WEBHOOK_URL' => '',
             'SMTP_FROM' => 'noreply@example.com',
             'BOOTSTRAP_ADMIN_EMAIL' => 'admin@example.com',

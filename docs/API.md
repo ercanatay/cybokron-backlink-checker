@@ -133,7 +133,7 @@ A finished scan sends a `POST` request with a JSON body to every webhook of the 
 | --- | --- |
 | `X-Backlink-Delivery` | Id of the delivery, the same for every attempt |
 | `X-Backlink-Signature-V2` | `t=<unix time>,v2=<signature>`; the signature is the HMAC-SHA256 of `<t>.<delivery id>.<body>` with the secret of the webhook, in hex |
-| `X-Backlink-Signature` | HMAC-SHA256 of the body only. For existing receivers; it cannot tell a repeated request from a new one |
+| `X-Backlink-Signature` | Only with `WEBHOOK_LEGACY_SIGNATURE=true`: HMAC-SHA256 of the body. It cannot tell a repeated request from a new one, so do not accept it instead of version 2 |
 
 A receiver compares the signature in constant time, refuses requests older than five minutes, and remembers the ids it has handled for that time:
 ```php

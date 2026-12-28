@@ -24,7 +24,7 @@ return static function (TestRunner $t): void {
     /**
      * @param array<int, array<string, mixed>> $responses
      */
-    $setup = static function (string $channel, string $destination, array $responses = [], ?string $secret = null, string $globalSecret = 'global-secret'): object {
+    $setup = static function (string $channel, string $destination, array $responses = [], ?string $secret = null, string $globalSecret = 'global-secret', array $settings = []): object {
         $db = new Database(sys_get_temp_dir() . '/backlink_checker_notify_' . uniqid('', true) . '.sqlite');
         (new Migrator($db, dirname(__DIR__, 2) . '/migrations', new JsonLogger(sys_get_temp_dir() . '/backlink_checker_test.log')))->migrate();
         $now = gmdate('c');
@@ -36,7 +36,7 @@ return static function (TestRunner $t): void {
             [$channel, 'scan.completed', $destination, $secret, $now, $now]
         );
 
-        $config = new Config([
+        $config = new Config($settings + [
             'QUEUE_MAX_ATTEMPTS' => 3,
             'WEBHOOK_SIGNING_SECRET' => $globalSecret,
             'SLACK_WEBHOOK_URL' => 'https://' . FakeTransport::HOST . '/global-slack',
@@ -58,6 +58,16 @@ return static function (TestRunner $t): void {
         };
 
         return $ctx;
+    };
+
+    // Whether a request has the signature of version 2 for this secret, and no other one.
+    $isSignedWith = static function (FakeTransport $transport, int $request, string $secret): bool {
+        $delivery = $transport->header($request, 'X-Backlink-Delivery');
+        $body = $transport->requests[$request][CURLOPT_POSTFIELDS];
+
+        return $transport->header($request, 'X-Backlink-Signature') === null
+            && preg_match('/^t=(\d+),v2=([0-9a-f]{64})$/D', (string) $transport->header($request, 'X-Backlink-Signature-V2'), $match) === 1
+            && hash_equals(hash_hmac('sha256', $match[1] . '.' . $delivery . '.' . $body, $secret), $match[2]);
     };
 
     $t->test('email notification uses SMTP_FROM and strips header injection', static function () use ($t, $setup): void {
@@ -87,7 +97,7 @@ return static function (TestRunner $t): void {
         $t->assertTrue(str_ends_with($global->transport->requests[0][CURLOPT_URL], '/global-slack'));
     });
 
-    $t->test('webhook is queued, signed and logged', static function () use ($t, $setup, $hook): void {
+    $t->test('webhook is queued, signed and logged', static function () use ($t, $setup, $hook, $isSignedWith): void {
         foreach (['project-secret' => 'project-secret', '' => 'global-secret'] as $secret => $expectedSecret) {
             $ctx = $setup('webhook', $hook, [['status' => 204]], $secret);
             ($ctx->notify)();
@@ -98,14 +108,33 @@ return static function (TestRunner $t): void {
             $result = $ctx->webhooks->deliverJob($job, json_decode($job['payload_json'], true));
 
             $t->assertTrue($result['success']);
-            $body = $ctx->transport->requests[0][CURLOPT_POSTFIELDS];
-            $t->assertSame(hash_hmac('sha256', $body, $expectedSecret), $ctx->transport->header(0, 'X-Backlink-Signature'));
+            $t->assertTrue($isSignedWith($ctx->transport, 0, $expectedSecret));
             $t->assertSame('scan.completed', $ctx->transport->header(0, 'X-Backlink-Event'));
             $t->assertSame('1', $ctx->transport->header(0, 'X-Backlink-Attempt'));
 
             $row = $ctx->db->fetchOne('SELECT * FROM webhook_deliveries');
             $t->assertSame([204, 1, 1], [(int) $row['status_code'], (int) $row['success'], (int) $row['attempt']]);
         }
+    });
+
+    $t->test('the signature without protection against repeated requests is only sent on demand', static function () use ($t, $setup, $hook): void {
+        foreach ([[[], false], [['WEBHOOK_LEGACY_SIGNATURE' => 'false'], false], [['WEBHOOK_LEGACY_SIGNATURE' => ''], false], [['WEBHOOK_LEGACY_SIGNATURE' => 'true'], true]] as [$settings, $isSent]) {
+            foreach (['project-secret-16', ''] as $secret) {
+                $ctx = $setup('webhook', $hook, [['status' => 204], ['status' => 204]], $secret, 'global-secret', $settings);
+                ($ctx->notify)();
+                $job = $ctx->queue->reserveNext();
+                $ctx->webhooks->deliverJob($job, json_decode($job['payload_json'], true));
+                $ctx->webhooks->deliver(['id' => 0, 'destination' => $hook, 'secret' => 'project-secret-16'], ['event' => 'webhook.test']);
+                foreach ([$secret ?: 'global-secret', 'project-secret-16'] as $request => $used) {
+                    $expected = $isSent ? hash_hmac('sha256', $ctx->transport->requests[$request][CURLOPT_POSTFIELDS], $used) : null;
+                    $t->assertSame($expected, $ctx->transport->header($request, 'X-Backlink-Signature'), json_encode($settings) . ' request ' . $request);
+                    $t->assertTrue($ctx->transport->header($request, 'X-Backlink-Signature-V2') !== null);
+                }
+            }
+        }
+
+        // Without a line in .env, too.
+        $t->assertSame(false, Config::build('/tmp')->bool('WEBHOOK_LEGACY_SIGNATURE', true));
     });
 
     $t->test('signature version 2 covers the time and the delivery', static function () use ($t, $setup, $hook): void {
@@ -146,7 +175,7 @@ return static function (TestRunner $t): void {
         $t->assertTrue($ids[0] !== null && $ids[0] === $ids[1] && $ids[1] !== $ids[2], 'a repeated attempt keeps its id, the next event has another one');
     });
 
-    $t->test('every new webhook gets a secret of its own', static function () use ($t, $setup, $hook): void {
+    $t->test('every new webhook gets a secret of its own', static function () use ($t, $setup, $hook, $isSignedWith): void {
         $ctx = $setup('email', 'a@example.com');
         $projects = new ProjectService($ctx->db, new UrlNormalizer());
         $ctx->db->execute("INSERT INTO projects(id, name, root_domain, created_by, created_at, updated_at) VALUES (2, 'Q', 'example.com', 1, '2026-01-01', '2026-01-01')");
@@ -171,7 +200,10 @@ return static function (TestRunner $t): void {
         foreach ([$first, $second] as $notification) {
             $webhooks->deliver((array) $ctx->db->fetchOne('SELECT * FROM notifications WHERE id = ?', [$notification['id']]), ['event' => 'x']);
         }
-        $t->assertTrue($transport->header(0, 'X-Backlink-Signature') !== $transport->header(1, 'X-Backlink-Signature'));
+        foreach ([$first, $second] as $request => $notification) {
+            $other = $request === 0 ? $second : $first;
+            $t->assertSame([true, false], [$isSignedWith($transport, $request, $notification['new_secret']), $isSignedWith($transport, $request, $other['new_secret'])]);
+        }
 
         $rotated = $projects->rotateWebhookSecret($first['id']);
         $t->assertTrue($rotated !== null && $rotated !== $first['new_secret']);
@@ -180,22 +212,25 @@ return static function (TestRunner $t): void {
         $t->assertSame([true, false], [$projects->deleteNotification($first['id']), $projects->deleteNotification($first['id'])]);
     });
 
-    $t->test('a webhook test never uses the shared secret', static function () use ($t, $setup, $hook): void {
+    $t->test('a webhook test never uses the shared secret', static function () use ($t, $setup, $hook, $isSignedWith): void {
         $ctx = $setup('webhook', $hook, [['status' => 204], ['status' => 204]]);
         $ctx->webhooks->deliver(['id' => 0, 'destination' => $hook, 'secret' => ''], ['event' => 'webhook.test']);
         $ctx->webhooks->deliver(['id' => 0, 'destination' => $hook, 'secret' => 'own'], ['event' => 'webhook.test']);
         $t->assertSame([null, null], [$ctx->transport->header(0, 'X-Backlink-Signature'), $ctx->transport->header(0, 'X-Backlink-Signature-V2')]);
-        $t->assertTrue($ctx->transport->header(1, 'X-Backlink-Signature') !== null && $ctx->transport->header(1, 'X-Backlink-Signature-V2') !== null);
+        $t->assertTrue($isSignedWith($ctx->transport, 1, 'own'));
     });
 
-    $t->test('webhook is not signed with an empty or published secret', static function () use ($t, $setup, $hook): void {
+    $t->test('webhook is not signed with an empty or published secret', static function () use ($t, $setup, $hook, $isSignedWith): void {
         foreach ([['', '', null], [null, 'change_webhook_secret', null], ['change_webhook_secret', 'global-secret', null], ['own', '', 'own']] as [$secret, $global, $expected]) {
             $ctx = $setup('webhook', $hook, [['status' => 204]], $secret, $global);
             ($ctx->notify)();
             $job = $ctx->queue->reserveNext();
             $t->assertTrue($ctx->webhooks->deliverJob($job, json_decode($job['payload_json'], true))['success']);
-            $body = $ctx->transport->requests[0][CURLOPT_POSTFIELDS];
-            $t->assertSame($expected === null ? null : hash_hmac('sha256', $body, $expected), $ctx->transport->header(0, 'X-Backlink-Signature'));
+            if ($expected === null) {
+                $t->assertSame([null, null], [$ctx->transport->header(0, 'X-Backlink-Signature'), $ctx->transport->header(0, 'X-Backlink-Signature-V2')]);
+            } else {
+                $t->assertTrue($isSignedWith($ctx->transport, 0, $expected));
+            }
         }
     });
 

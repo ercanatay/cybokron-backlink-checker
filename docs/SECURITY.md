@@ -54,12 +54,15 @@ Everyone can send `X-Forwarded-For` and `X-Forwarded-Proto`. They count only if 
 
 ## Webhook signatures
 
-Every webhook has a secret of its own, so one project cannot pass its messages on as those of another one. `X-Backlink-Signature-V2` covers time, delivery id and body, which lets the receiver refuse repeated requests; [API.md](API.md#webhook-deliveries) shows how. `X-Backlink-Signature` covers only the body and is still sent for existing receivers.
+Every webhook has a secret of its own, so one project cannot pass its messages on as those of another one. `X-Backlink-Signature-V2` covers time, delivery id and body, which lets the receiver refuse repeated requests; [API.md](API.md#webhook-deliveries) shows how.
+
+The old header `X-Backlink-Signature` covers only the body: whoever has recorded one request can send it again at any time, and a receiver that checks only this header accepts it. It is no longer sent. `WEBHOOK_LEGACY_SIGNATURE=true` in `.env` sends it next to version 2 again, for all webhooks, until the receivers are changed. A receiver must never fall back to it when version 2 is missing.
 
 To move an existing webhook:
 1. `php bin/notification.php list` shows how each webhook is signed.
-2. Change the receiver so that it checks `X-Backlink-Signature-V2`.
-3. `php bin/notification.php rotate-secret <id>` prints a new secret. Give it to the receiver at once: the next delivery uses it.
+2. Change the receiver so that it checks `X-Backlink-Signature-V2`, the time in it, and the delivery id.
+3. `php bin/notification.php rotate-secret <id>` prints a new secret. Give it to the receiver at once: the next delivery uses it. Requests that someone recorded with the old signature are then worthless, once the receiver has dropped the old secret.
+4. When all receivers are changed, remove `WEBHOOK_LEGACY_SIGNATURE` from `.env` and restart the worker.
 
 `WEBHOOK_SIGNING_SECRET` is deprecated. It only signs webhooks from older versions that were saved without a secret.
 
