@@ -1,6 +1,26 @@
+# Actions stay pinned to commits: Dependabot changes the commit and the version in the comment behind it together.
+# tests/Security/WorkflowTest.php refuses an action without a full commit or without that comment.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+
+  # Base image in the Dockerfile
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+
+  # Nginx image in docker-compose.yml
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+
+  # composer.json only asks for PHP today. This covers the first real package.
+  - package-ecosystem: composer
+    directory: /
+    schedule:
+      interval: weekly
