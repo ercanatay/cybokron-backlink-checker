@@ -1,4 +1,4 @@
-FROM php:8.4-fpm
+FROM php:8.6-fpm
 
 # The image already has curl, dom, pdo and pdo_sqlite.
 RUN apt-get update \
