@@ -18,6 +18,36 @@ return static function (TestRunner $t): void {
         $t->assertTrue(str_contains($public, 'RewriteEngine On') && !str_contains($public, 'Require'));
     });
 
+    $t->test('the Nginx examples serve public/ without hidden files', static function () use ($t, $root): void {
+        foreach (['default.conf' => 1, 'https.conf' => 3] as $file => $servers) {
+            $config = (string) preg_replace('/^\s*#.*\R/m', '', (string) file_get_contents($root . '/docs/nginx/' . $file));
+            $t->assertSame($servers, preg_match_all('/^server \{\R(.*?)^\}/ms', $config, $blocks), $file);
+            $t->assertSame($servers, substr_count($config, 'server_tokens off;'), $file);
+
+            // The block that serves the application.
+            $server = end($blocks[1]);
+            $t->assertSame(1, preg_match_all('~^  root (.+);$~m', $server, $roots), $file . ' root');
+            $t->assertSame('public', basename($roots[1][0]), $file);
+            preg_match_all('/^  location (.+?) \{\R(.*?)^  \}/ms', $server, $locations);
+            $locations = array_combine($locations[1], $locations[2]);
+
+            // Nginx takes the first expression that matches, so hidden files come first.
+            $t->assertSame(['~ /\.(?!well-known/)', '/', '~ \.php$', '~* \.(css|js|png|jpg|jpeg|gif|svg|ico|woff2)$'], array_keys($locations), $file);
+            $t->assertSame('return 404;', trim($locations['~ /\.(?!well-known/)']), $file);
+            foreach (['/.htaccess' => 1, '/.env' => 1, '/assets/.git/config' => 1, '/.well-known/acme-challenge/x' => 0, '/assets/bc.css' => 0] as $path => $isHidden) {
+                $t->assertSame($isHidden, preg_match('~/\.(?!well-known/)~', $path), $path);
+            }
+            $t->assertTrue(str_contains($locations['/'], 'try_files $uri /index.php?$query_string;'), $file);
+            $t->assertSame(1, preg_match('~SCRIPT_FILENAME \S+/index\.php;~', $locations['~ \.php$']), $file . ' runs only the entry point');
+            $t->assertTrue(!str_contains($locations['~ \.php$'], 'add_header'), $file . ': the application sends its headers itself');
+            foreach (['/', '~* \.(css|js|png|jpg|jpeg|gif|svg|ico|woff2)$'] as $files) {
+                $t->assertTrue(str_contains($locations[$files], 'add_header X-Content-Type-Options "nosniff" always;'), $file . ' ' . $files);
+            }
+        }
+
+        $t->assertTrue(!str_contains((string) preg_replace('/^\s*#.*\R/m', '', (string) file_get_contents($root . '/docs/nginx/https.conf')), 'TLSv1.1'));
+    });
+
     $t->test('public/ contains nothing but the entry point and assets', static function () use ($t, $root): void {
         $t->assertSame(['.htaccess', 'assets', 'index.php'], array_values(array_diff(scandir($root . '/public') ?: [], ['.', '..', '.DS_Store'])));
         foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/public/assets', FilesystemIterator::SKIP_DOTS)) as $file) {

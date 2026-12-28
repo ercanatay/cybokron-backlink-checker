@@ -41,7 +41,7 @@ The code, without `.env` and data, is part of the image: run `docker compose up 
 
 ## Option B: Shared hosting
 1. Upload repository files.
-2. Point document root to `public/`. On Apache, `public/.htaccess` provides the front controller (requires `mod_rewrite` and `AllowOverride All`). If the document root cannot be changed, the `.htaccess` in the project folder sends every request to `public/`; without `mod_rewrite` it closes the folder. Nginx and other servers ignore these files: there, a document root other than `public/` publishes `.env` and the database. Test it with `curl -I https://<host>/.env`, which must not answer 200.
+2. Point document root to `public/`. On Apache, `public/.htaccess` provides the front controller (requires `mod_rewrite` and `AllowOverride All`). If the document root cannot be changed, the `.htaccess` in the project folder sends every request to `public/`; without `mod_rewrite` it closes the folder. Nginx and other servers ignore these files, see [Nginx](#nginx). Test it with `curl -I https://<host>/.env`, which must not answer 200.
 3. Ensure PHP 8.2+ with extensions: `pdo_sqlite`, `curl`, `dom`, `intl`, `zip` (for XLSX exports).
 4. Copy `.env.example` to `.env`, configure secrets. `BOOTSTRAP_ADMIN_PASSWORD` is required for the first start.
 5. Run migrations once: `php bin/migrate.php`.
@@ -49,6 +49,34 @@ The code, without `.env` and data, is part of the image: run `docker compose up 
    - `* * * * * php /path/to/bin/scheduler.php`
    - `* * * * * php /path/to/bin/worker.php 20`
    - `0 3 * * * php /path/to/bin/cleanup.php`
+
+## Nginx
+Nginx does not read `.htaccess`. With the project folder as `root`, everyone can download `.env`, `.git/` and `data/app.sqlite`. There is no safety net as on Apache, so **`root` must be the folder `public/`**.
+
+- [nginx/https.conf](nginx/https.conf): Nginx and PHP-FPM on one server, with HTTPS. Change the host name, the paths, the certificate and the socket, then run `nginx -t`.
+- [nginx/default.conf](nginx/default.conf): the web server of `docker-compose.yml`, without HTTPS.
+
+What the `.htaccess` files do on Apache, and what does it on Nginx:
+
+| Apache | Nginx |
+| --- | --- |
+| Project folder: `RewriteRule ^(.*)$ public/$1` | `root .../public;`, nothing else |
+| `RewriteRule ^ index.php` for addresses without a file | `try_files $uri /index.php?$query_string;` |
+| `CGIPassAuth On` for API tokens | Not needed, `fastcgi_params` passes the header `Authorization` |
+| `X-Content-Type-Options` for files | `add_header` in the two locations for files |
+| `X-Frame-Options`, which other server settings may replace | Not needed, the application sends it |
+| `.htaccess` itself is closed by the server | `location ~ /\.(?!well-known/)` answers 404 |
+| Only `public/index.php` is run | `SCRIPT_FILENAME` always names `index.php` |
+
+The application itself sends the Content Security Policy, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy` and, over HTTPS, HSTS. Do not repeat them with `add_header`: browsers then get two values. HSTS also needs `fastcgi_params`, which tells PHP about HTTPS.
+
+Check the result:
+```bash
+for path in .env .git/config data/app.sqlite .htaccess index.php/x; do
+  curl -s -o /dev/null -w "%{http_code} $path\n" "https://<host>/$path"   # 404 for all
+done
+curl -sI https://<host>/login | grep -i -e content-security-policy -e strict-transport-security
+```
 
 ## Reverse proxy
 Behind a proxy, set `APP_TRUST_PROXY_HEADERS=true` and list its addresses in `TRUSTED_PROXIES`. The proxy must set `X-Forwarded-Proto` and add the visitor to `X-Forwarded-For`. Details: [SECURITY.md](SECURITY.md#reverse-proxy-and-host-names).
