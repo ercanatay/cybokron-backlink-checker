@@ -23,4 +23,6 @@ The suite is isolated from a local `.env`: it uses temporary databases and blank
 
 `run_request.php` records response headers through `record_headers.php`, because PHP drops them on the command line.
 
+Not covered: a real screen reader such as VoiceOver (names, roles, headings and focus are only checked in the markup and by hand in the browser), Safari itself, and an update from the real GitHub.
+
 CI pipeline: `.github/workflows/ci.yml`. A second job checks `docker-compose.yml`, runs `nginx -t` on both examples in `docs/nginx/`, builds the image and starts it.
