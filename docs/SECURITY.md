@@ -1,5 +1,16 @@
 # Security
 
+## Upgrade notes for version 2.2.3
+
+Before the update, look at the receivers of your webhooks:
+- The header `X-Backlink-Signature` is no longer sent. A receiver that checks it refuses every request after the update. Change it to `X-Backlink-Signature-V2`, which version 2.2.2 sends already. See [Webhook signatures](#webhook-signatures).
+- If a receiver cannot be changed in time, add `WEBHOOK_LEGACY_SIGNATURE=true` to `.env` before the update. Older versions ignore this line.
+- A receiver that checks no signature at all is not affected, but accepts requests from everyone.
+
+If you use Nginx, compare your configuration with [nginx/https.conf](nginx/https.conf). The old example served `public/.htaccess`; the file has no secret.
+
+There is no new migration. Restart the worker after the update.
+
 ## Upgrade notes for version 2.2.2
 
 An existing installation starts without any change to `.env`. Before the update, check these points:
@@ -54,12 +65,15 @@ Everyone can send `X-Forwarded-For` and `X-Forwarded-Proto`. They count only if 
 
 ## Webhook signatures
 
-Every webhook has a secret of its own, so one project cannot pass its messages on as those of another one. `X-Backlink-Signature-V2` covers time, delivery id and body, which lets the receiver refuse repeated requests; [API.md](API.md#webhook-deliveries) shows how. `X-Backlink-Signature` covers only the body and is still sent for existing receivers.
+Every webhook has a secret of its own, so one project cannot pass its messages on as those of another one. `X-Backlink-Signature-V2` covers time, delivery id and body, which lets the receiver refuse repeated requests; [API.md](API.md#webhook-deliveries) shows how.
+
+The old header `X-Backlink-Signature` covers only the body: whoever has recorded one request can send it again at any time, and a receiver that checks only this header accepts it. It is no longer sent. `WEBHOOK_LEGACY_SIGNATURE=true` in `.env` sends it next to version 2 again, for all webhooks, until the receivers are changed. A receiver must never fall back to it when version 2 is missing.
 
 To move an existing webhook:
 1. `php bin/notification.php list` shows how each webhook is signed.
-2. Change the receiver so that it checks `X-Backlink-Signature-V2`.
-3. `php bin/notification.php rotate-secret <id>` prints a new secret. Give it to the receiver at once: the next delivery uses it.
+2. Change the receiver so that it checks `X-Backlink-Signature-V2`, the time in it, and the delivery id.
+3. `php bin/notification.php rotate-secret <id>` prints a new secret. Give it to the receiver at once: the next delivery uses it. Requests that someone recorded with the old signature are then worthless, once the receiver has dropped the old secret.
+4. When all receivers are changed, remove `WEBHOOK_LEGACY_SIGNATURE` from `.env` and restart the worker.
 
 `WEBHOOK_SIGNING_SECRET` is deprecated. It only signs webhooks from older versions that were saved without a secret.
 
@@ -111,13 +125,18 @@ SELECT created_at, user_id, action, target_type, target_id, ip_address, metadata
 
 The updater compares three things before it changes a file: the release commit of the last check, the commit that was confirmed on the dashboard, and the commit of the tag on GitHub. `UPDATER_REQUIRE_SIGNED_TAGS=true` also runs `git verify-tag`; it needs signed release tags and the public key on the server. Whoever can publish a release can still run code on the server, so protect the repository with branch and tag rules.
 
+The scheduler only looks for releases. An update starts after an administrator has confirmed it on the dashboard, or with `php bin/updater.php apply` on the server; there is no command for cron that installs updates by itself.
+
 Before the first change, the updater makes a checked copy of the database; without it, the update does not start. If a later step fails, the code goes back to the old commit. The database goes back too if a migration has already changed it; data from the minutes in between is then lost.
 
 ## Accepted risks
 
 | Risk | Why it stays | What limits it |
 | --- | --- | --- |
-| Release tags are not signed, and `UPDATER_REQUIRE_SIGNED_TAGS` is off by default | There is no signing key for the releases yet. With the check on, no installation could update. | HTTPS to GitHub, the confirmed commit, the comparison with the tag on GitHub, and an administrator who starts the update. Protect the repository with two-factor login and tag rules. |
+| Release tags are not signed, and `UPDATER_REQUIRE_SIGNED_TAGS` is off by default | There is no signing key for the releases yet. With the check on, no installation could update. | HTTPS to GitHub, the confirmed commit, the comparison with the tag on GitHub, and an administrator who starts the update. On GitHub, a ruleset forbids everyone to move or delete `v*` tags, and another one forbids to delete `main` or to rewrite its history. A stolen GitHub account could still publish a new release, so protect it with two-factor login. |
+| Updates are not installed automatically | An update can change behavior, and only a person can decide when that is fine. | The dashboard shows a new release within the check interval. Watch the releases on GitHub. |
+| Someone can block the login of an account for up to 15 minutes by using up its limit | Without a limit per account, many addresses together could try passwords. | Addresses that signed in to the account in the last 30 days are not blocked, and every failed attempt is in the audit log. |
+| `WEBHOOK_LEGACY_SIGNATURE=true` allows repeated requests again | Receivers need time to change. | It is off by default. The secret can be changed per webhook at any time. |
 | `server.log` is part of the git history (commit `49058c4`) | The file has seven lines of the PHP development server: start time, local ports, connections. It has no secret, address or path of a user. Rewriting the history would break every clone and the updater. | The file was deleted, and `*.log` files stay out of images. |
 | Project admins can find out whether an account exists | The member list has to show who was added. | The form gives the same answer for all addresses, is limited to 30 per hour, and every attempt is in the audit log. |
 | Exports are created by a `GET` request | Links to exports keep working. The file is the same as before while the scan does not change. | Only members can do it, and exports are deleted after the retention time. |

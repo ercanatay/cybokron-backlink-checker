@@ -48,6 +48,14 @@ jobs:
           cp .env.example .env
           docker compose config --quiet
 
+      - name: Check the Nginx examples
+        run: |
+          image="$(docker compose config --images | grep '^nginx:')"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=links.example.com -keyout privkey.pem -out fullchain.pem
+          docker run --rm --add-host app:127.0.0.1 --volume "$PWD/docs/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" "$image" nginx -t
+          docker run --rm --volume "$PWD/docs/nginx/https.conf:/etc/nginx/conf.d/default.conf:ro" --volume "$PWD:/etc/ssl/links.example.com:ro" "$image" nginx -t
+          rm privkey.pem fullchain.pem
+
       - name: Build the image
         run: docker build --tag backlink-checker .
 

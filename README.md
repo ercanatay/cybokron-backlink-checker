@@ -2,9 +2,65 @@
 
 Cybokron Backlink Checker is a modular PHP platform for backlink auditing at team scale. It includes asynchronous scans, RBAC, API access, scheduling, alerts, export pipelines, and 10-language localization (including Turkish).
 
-Version 2.2.2 is a security release. The web interface from 2.2.0 stays the same: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
+Version 2.2.3 is a security release. The web interface from 2.2.0 stays the same: every page follows the system light or dark theme, adapts to phones and tablets, supports right-to-left Arabic, and works without JavaScript.
 
-## Latest Release (v2.2.2 - 2026-12-28)
+## Latest Release (v2.2.3 - 2026-12-28)
+
+This release ends the old webhook signature, which could not stop repeated requests, and adds checks around deployment and updates. **If you use webhooks, read the upgrade notes before the update.**
+
+### Security
+
+- **Webhooks**: requests carry only `X-Backlink-Signature-V2`, which covers time and delivery id. The old `X-Backlink-Signature` covers only the body, so a recorded request stayed valid forever. It is sent only with `WEBHOOK_LEGACY_SIGNATURE=true`.
+- **Nginx**: the example configuration no longer serves hidden files such as `public/.htaccess`, and text files get the `nosniff` header too.
+
+### Fixes
+
+- **Translations**: 62 texts in nine languages. In most of them, "Last apply" of the updater read like "last application". Others had wrong grammar, were still English, or used two words for one thing. On narrow phones, the German status of a waiting scan no longer covers the number beside it.
+
+### Deployment and Tests
+
+- A complete Nginx example with HTTPS, and a table that compares it with the `.htaccess` files: [Deployment](docs/DEPLOYMENT.md#nginx). CI checks both examples with `nginx -t`.
+- Dependabot looks for new versions of the pinned actions, the Docker images and Composer packages every week.
+- A new test updates a real clone of the project: check, confirmation on the dashboard, worker, backup, migrations, and the way back after a broken release.
+
+### Upgrade Notes
+
+- **Webhook receivers** that check `X-Backlink-Signature` refuse every request after the update. Change them to `X-Backlink-Signature-V2` first; [API](docs/API.md#webhook-deliveries) has an example. Versions from 2.2.2 on send it already.
+- **More time needed?** Add `WEBHOOK_LEGACY_SIGNATURE=true` to `.env` **before** the update. Older versions ignore this line. Remove it when all receivers are changed.
+- **New secret**: afterwards, `php bin/notification.php rotate-secret <id>` gives a webhook a new secret, and requests recorded with the old one become worthless.
+- **Nginx**: compare your configuration with `docs/nginx/`. If you use Docker, run `docker compose up --build -d` and `docker compose restart web`.
+- **Worker**: restart it after the update. There is no new migration.
+- The regression suite (`php tests/run.php`, 228 tests) passes on PHP 8.4.
+
+All details: [Security](docs/SECURITY.md#upgrade-notes-for-version-223).
+
+## Screenshots
+
+All screenshots use demo data.
+
+| Login | Dashboard |
+| --- | --- |
+| ![Login page](docs/screenshots/login.png) | ![Dashboard with projects and latest scans](docs/screenshots/dashboard.png) |
+| Sign in to the workspace | Projects, roles, and latest scans |
+
+| Project | Scan results |
+| --- | --- |
+| ![Project page with scan form and scan history](docs/screenshots/project.png) | ![Scan details with summary, trend, and results](docs/screenshots/scan.png) |
+| Queue scans, review history and schedules | Summary, trend, filters, exports, and results |
+
+### Dark Theme
+
+![Scan details in the dark theme](docs/screenshots/scan-dark.png)
+
+The dark theme follows the system setting.
+
+### Mobile
+
+| Dashboard | Scan results |
+| :---: | :---: |
+| <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> | <img src="docs/screenshots/mobile-scan.png" alt="Scan details on a phone" width="260"> |
+
+## Previous Release (v2.2.2 - 2026-12-28)
 
 This release closes the remaining points of the security review and fixes problems from a test in three browsers. All installations should update. Read the upgrade notes first.
 
@@ -40,32 +96,6 @@ This release closes the remaining points of the security review and fixes proble
 - The regression suite (`php tests/run.php`, 222 tests) passes on PHP 8.4.
 
 All details: [Security](docs/SECURITY.md#upgrade-notes-for-version-222).
-
-## Screenshots
-
-All screenshots use demo data.
-
-| Login | Dashboard |
-| --- | --- |
-| ![Login page](docs/screenshots/login.png) | ![Dashboard with projects and latest scans](docs/screenshots/dashboard.png) |
-| Sign in to the workspace | Projects, roles, and latest scans |
-
-| Project | Scan results |
-| --- | --- |
-| ![Project page with scan form and scan history](docs/screenshots/project.png) | ![Scan details with summary, trend, and results](docs/screenshots/scan.png) |
-| Queue scans, review history and schedules | Summary, trend, filters, exports, and results |
-
-### Dark Theme
-
-![Scan details in the dark theme](docs/screenshots/scan-dark.png)
-
-The dark theme follows the system setting.
-
-### Mobile
-
-| Dashboard | Scan results |
-| :---: | :---: |
-| <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260"> | <img src="docs/screenshots/mobile-scan.png" alt="Scan details on a phone" width="260"> |
 
 ## Previous Release (v2.2.1 - 2026-12-27)
 
@@ -308,7 +338,7 @@ Services:
 ## Shared Hosting Deployment
 
 1. Upload all files.
-2. Point document root to `public/`.
+2. Point document root to `public/`. Nginx ignores `.htaccess`: with the project folder as document root, it publishes `.env` and the database. See `/docs/DEPLOYMENT.md`.
 3. Ensure PHP 8.2+ with extensions: `pdo_sqlite`, `curl`, `dom`, `intl`, `zip` (for XLSX exports).
 4. Create `.env` from `.env.example`.
 5. Run `php bin/migrate.php` once.
@@ -438,7 +468,7 @@ Variables already defined in the process environment take precedence over `.env`
 - `SCAN_*`, `QUEUE_*`, `OUTBOUND_ALLOWED_PORTS`
 - `API_TOKEN_TTL_DAYS`, `UPDATER_REQUIRE_SIGNED_TAGS`
 - `RETENTION_DAYS` (until a value is saved on the dashboard)
-- `WEBHOOK_SIGNING_SECRET` (deprecated, only for older webhooks without a secret), `SLACK_WEBHOOK_URL`, `SMTP_FROM`
+- `WEBHOOK_SIGNING_SECRET` (deprecated, only for older webhooks without a secret), `WEBHOOK_LEGACY_SIGNATURE` (only until all receivers check version 2), `SLACK_WEBHOOK_URL`, `SMTP_FROM`
 - `TELEMETRY_ENABLED`
 - `BOOTSTRAP_ADMIN_*`
 

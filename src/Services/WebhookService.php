@@ -70,7 +70,7 @@ final class WebhookService
         $response = $this->http->postJson(
             (string) $notification['destination'],
             $payload,
-            ($secret === null ? [] : self::signatureHeaders($secret, $deliveryId, $body, time())) + [
+            ($secret === null ? [] : $this->signatureHeaders($secret, $deliveryId, $body, time())) + [
                 'X-Backlink-Delivery' => $deliveryId,
                 'X-Backlink-Event' => (string) ($payload['event'] ?? 'scan.completed'),
                 'X-Backlink-Attempt' => (string) $attempt,
@@ -121,16 +121,18 @@ final class WebhookService
 
     /**
      * The signature of version 1 only covers the body, so a recorded request stays valid forever.
-     * Version 2 also covers the time and the id of the delivery. Version 1 is still sent for existing receivers.
+     * Version 2 also covers the time and the id of the delivery. Version 1 is only sent if the installation asks for it.
      *
      * @return array<string, string>
      */
-    private static function signatureHeaders(string $secret, string $deliveryId, string $body, int $time): array
+    private function signatureHeaders(string $secret, string $deliveryId, string $body, int $time): array
     {
-        return [
-            'X-Backlink-Signature' => hash_hmac('sha256', $body, $secret),
-            'X-Backlink-Signature-V2' => 't=' . $time . ',v2=' . hash_hmac('sha256', $time . '.' . $deliveryId . '.' . $body, $secret),
-        ];
+        $headers = ['X-Backlink-Signature-V2' => 't=' . $time . ',v2=' . hash_hmac('sha256', $time . '.' . $deliveryId . '.' . $body, $secret)];
+        if ($this->config->bool('WEBHOOK_LEGACY_SIGNATURE', false)) {
+            $headers['X-Backlink-Signature'] = hash_hmac('sha256', $body, $secret);
+        }
+
+        return $headers;
     }
 
     /**
